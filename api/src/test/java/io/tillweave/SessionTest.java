@@ -444,21 +444,58 @@ class SessionTest {
             assertEquals(204, send("login","username=orgadmin&password=" + password,csrf()).statusCode());
             assertEquals(200, send("session/companies/" + company,"",csrf()).statusCode());
             String path = "companies/" + company + "/organization/regions";
+            assertEquals(200,send(path,null,null).statusCode());
+            String regionRequest = UUID.randomUUID().toString();
             String data = """
-                {"name":"North","code":"N"}
-                """;
+                {"requestId":"%s","name":"North","code":"N"}
+                """.formatted(regionRequest);
             assertEquals(400, send(path, data.replace("North"," "), csrf()).statusCode());
             var region = send(path, data, csrf());
             assertEquals(201, region.statusCode());
             var json = new JsonMapper();
             var regionId = json.readTree(region.body()).get("regionId").asString();
-            assertEquals(409, send(path, data, csrf()).statusCode());
+            assertEquals(region.body(),send(path,data,csrf()).body());
+            assertEquals(409,send(path,data.replace("North","South"),csrf()).statusCode());
+            data = data.replace(regionRequest,UUID.randomUUID().toString());
+            assertEquals(409,send(path,data,csrf()).statusCode());
+            assertEquals(400,send(path+"?page=-1",null,null).statusCode());
+            assertEquals(regionId,json.readTree(send(path+"?q=north",null,null).body()).get(0).get("id").asString());
             String stores = path + "/" + regionId + "/stores";
             assertEquals(404, send(path + "/" + UUID.randomUUID() + "/stores", data, csrf()).statusCode());
             var created = send(stores,data,csrf());
             assertEquals(201,created.statusCode());
-            String calendar = "companies/"+company+"/organization/stores/"
-                +json.readTree(created.body()).get("storeId").asString()+"/calendar/2026-12-08";
+            assertEquals(created.body(),send(stores,data,csrf()).body());
+            String directory = "companies/"+company+"/organization/stores";
+            String store = directory+"/"+json.readTree(created.body()).get("storeId").asString();
+            String calendar = store+"/calendar/2026-12-08";
+            String start = store+"/statistics-start";
+            var requestId = UUID.randomUUID().toString();
+            String date = """
+                {"requestId":"%s","date":"2026-11-20"}
+                """.formatted(requestId);
+            var listing = send(directory+"?q=north",null,null);
+            assertEquals(1,json.readTree(listing.body()).size());
+            assertTrue(json.readTree(listing.body()).get(0).get("statisticsStart").isNull());
+            assertEquals(404,send(directory+"/"+UUID.randomUUID()+"/statistics-start",date,csrf()).statusCode());
+            String token = csrf();
+            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var submissions = new java.util.ArrayList<java.util.concurrent.Future<HttpResponse<String>>>();
+                var gate = new java.util.concurrent.CyclicBarrier(2);
+                for (int i=0;i<2;i++) submissions.add(pool.submit(() -> {
+                    gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                    return send(start,date,token);
+                }));
+                for (var response : submissions) assertEquals(201,response.get().statusCode());
+            }
+            assertEquals(409,send(start,date.replace("11-20","11-21"),csrf()).statusCode());
+            assertEquals(409,send(start,date.replace(requestId,UUID.randomUUID().toString()),csrf()).statusCode());
+            assertTrue(send(directory+"?q=north",null,null).body().contains("2026-11-20"));
+            try (var check = db.prepareStatement("select count(*) from tw.audit where request_id=?")) {
+                check.setObject(1,UUID.fromString(requestId));
+                var audit = check.executeQuery();
+                assertTrue(audit.next());
+                assertEquals(1,audit.getInt(1));
+            }
             assertEquals(0,json.readTree(send(calendar,null,null).body()).get("revision").asInt());
             String shift = """
                 {"revision":0,"shifts":[
@@ -485,7 +522,7 @@ class SessionTest {
             assertEquals(2,revisions.size());
             assertFalse(revisions.get(0).get("onSale").asBoolean());
             assertTrue(revisions.get(1).get("onSale").asBoolean());
-            assertEquals(409, send(stores, data, csrf()).statusCode());
+            assertEquals(409, send(stores,data.replace("North","South"),csrf()).statusCode());
             assertEquals(0, json.readTree(send("companies/" + company + "/scope",null,null).body())
                     .get("stores").size());
             try (var revoke = db.createStatement()) {
@@ -494,6 +531,9 @@ class SessionTest {
                         select account_id from tw.account where login='orgadmin')
                     """);
             }
+            assertEquals(403,send(path,null,null).statusCode());
+            assertEquals(403,send(directory,null,null).statusCode());
+            assertEquals(403,send(start,date,csrf()).statusCode());
             assertEquals(403, send(path, data, csrf()).statusCode());
             assertEquals(403,send(calendar,null,null).statusCode());
             assertEquals(403,send(calendar,shift,csrf()).statusCode());

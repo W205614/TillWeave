@@ -52,3 +52,8 @@ WHERE code='B' AND login='uploader';
 INSERT INTO tw.store_grant
 SELECT tenant_id,account_id,store_id FROM tw.store CROSS JOIN tw.account
 WHERE code='B' AND login='uploader';
+
+INSERT INTO tw.account(login,password_hash) VALUES ('organizer',public.crypt(:'test_password',public.gen_salt('bf',10)));
+INSERT INTO tw.member(tenant_id,account_id,role)
+SELECT tenant_id,account_id,'ADMIN' FROM tw.tenant CROSS JOIN tw.account
+WHERE name IN ('甲企业','乙企业') AND login='organizer';

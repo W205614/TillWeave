@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import Organization from './Organization.vue'
 import AuditLog from './AuditLog.vue'
 import Overview from './Overview.vue'
 import Recompute from './Recompute.vue'
@@ -139,6 +140,7 @@ onMounted(() => run(restore))
           <button class="switch" :disabled="busy" @click="current = scope = undefined">切换企业</button>
         </header>
         <Overview v-if="showReport" :scope="scope" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>
+        <Organization v-else-if="scope.role==='ADMIN'" :company="scope.company" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>
         <AuditLog v-else-if="scope.role==='AUDITOR'" :company="scope.company" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>
         <template v-else-if="scope.canImport || scope.canRecompute || scope.canConfigureRules">
           <DeclineRules v-if="scope.canConfigureRules" :company="scope.company" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>

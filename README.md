@@ -238,7 +238,13 @@ CSV 使用带 BOM 的 UTF-8，文本字段按双引号转义。公式型文本�
 
 ## 配置组织
 
-企业管理员选中企业后，在 `/api/companies/{company}/organization` 下向 `/regions` 或 `/regions/{region}/stores` 发送 POST 请求。提交 JSON 字段 `code` 与 `name`，编码遵循批次标识规则，名称最多 100 个字符。成功时返回 201 和 `regionId` 或 `storeId`。重复编码返回 409，区域不可用返回 404。组织创建和审计原子提交，不自动授予经营数据访问权。
+企业管理员选中企业后，在“组织管理”新增区域，再从区域行新增门店。可按编码或名称查找门店，核对所属区域后登记统计起始日。既有门店默认为待核，不从销售推断。每店仅可登记一次，使用北京时间自然日。管理员不会因此获得经营数据访问权。
+
+升级前备份并执行迁移 023。旧客户端新增区域或门店时需增加 JSON 字段 `requestId`（UUID）。以下接口位于 `/api/companies/{company}/organization`，写入与审计原子提交。同一企业、操作者和请求编号重放相同内容返回原结果，改动内容返回 409。
+
+- GET `/regions` 或 `/stores` 查询有效区域或门店。可选 `q` 搜索编码或名称，`page` 从 0 开始，每页按编码排序取 20 条，多取一条判断是否有下一页。
+- POST `/regions` 或 `/regions/{region}/stores` 提交 `requestId`、`code` 与 `name`。编码遵循批次标识规则，名称最多 100 个字符。成功返回 201 和 `regionId` 或 `storeId`。编码重复返回 409，区域不可用返回 404。
+- POST `/stores/{store}/statistics-start` 提交 `requestId` 与 `date`（如 `2026-12-01`）。成功返回 201、门店编号及版本。门店不可用返回 404，已登记返回 409，重新查询核对最新记录。
 
 ### 营业日历
 
