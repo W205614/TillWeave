@@ -247,6 +247,8 @@ docker compose -f compose.yml -f compose.app.yml ps -a
 
 日常停止开发栈使用 `docker compose -f compose.yml -f compose.app.yml stop`，再次启动使用相同项目名、配置与机密。保留数据卷。数据库、Worker、API 和调查服务均不向宿主机映射端口。
 
+升级前请按[数据库升级与恢复](docs/recovery.md)核对备份、角色、迁移与回退步骤。
+
 ## 导入空库演示
 
 在独立演示项目按上节启动完整应用，保留同一 `COMPOSE_PROJECT_NAME` 和数据库机密，先不创建平台账号。为 `TW_DEMO_PASSWORD` 提供单独的随机演示口令（16 至 72 位英文字母、数字、下划线或短横线），在根目录显式执行 `sh demo/install.sh`。演示身份共用此口令，只适用于隔离的合成环境。不要在真实业务库中使用。

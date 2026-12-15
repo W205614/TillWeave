@@ -62,6 +62,8 @@ docker run --rm --network none --entrypoint python -v "$PWD/agent/test_service.p
 
 从根目录执行 `sh db/test-app.sh`。需要 Docker Compose v2.30+、Python 3.13、curl 和 OpenSSL。脚本构建运行镜像并在独立项目使用临时数据库，验证网页、API、数据库身份、独立停止调查服务，并在空库重复导入演示后验证原登录、两期金额、缺片和版本数量。测试挂载无效的非机密文件代替模型配置，不发起外部模型请求。构建范围限制在各服务目录，禁止将本机配置或凭据放入这些目录。
 
+执行 `sh db/test-recovery.sh` 检查旧库恢复、重复恢复拒绝、故障回滚、升级和租户隔离。另需 sha256sum 和 cmp。测试归档留在本机 `.local/` 供复核，操作边界见[恢复手册](docs/recovery.md)。
+
 ## 合成数据模型验收
 
 此检查会产生实际模型费用，不进入普通 CI。仅在明确授权的隔离环境运行。使用 Python 3.13 和已锁定的 httpx，先在单独的受控进程中启动本次候选的调查服务。仅该进程读取模型密钥。验证脚本无需模型密钥，禁止通过命令行传入密钥或记录模型原始报文。
