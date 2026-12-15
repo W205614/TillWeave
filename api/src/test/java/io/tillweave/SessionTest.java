@@ -578,6 +578,15 @@ class SessionTest {
             assertEquals(200,send(saved+"/evidence/review",null,null).statusCode());
             assertEquals(404,send(saved+"/evidence/compare?position=2",null,null).statusCode());
             assertEquals(400,send(saved+"/evidence/export",null,null).statusCode());
+            var answer = saved+"/answer";
+            var ask = "{\"question\":\"shortage\"}";
+            assertEquals(403,send(answer,ask,null).statusCode());
+            assertEquals(404,send(answer,ask.replace("}",",\"store\":\""+a.get(1).get("id").asString()+"\"}"),csrf()).statusCode());
+            var card = json.readTree(send(answer,ask,csrf()).body());
+            assertEquals("not_configured",card.get("trace").get("status").asString());
+            assertEquals("-700.00",card.get("facts").get("compare.0.net").get("value").asString());
+            assertEquals(card,json.readTree(send(answer,null,null).body()));
+            assertEquals(409,send(answer,ask,csrf()).statusCode());
             String follow = open.replace("{","{\"previous\":\""+id+"\",");
             assertEquals(201,send(inquiries,follow,csrf()).statusCode());
             var storeA = a.get(0).get("id").asString();
@@ -585,6 +594,10 @@ class SessionTest {
             assertEquals(409,send(inquiries,follow.replace(storeA,storeB),csrf()).statusCode());
             var gap = json.readTree(send(inquiries,open.replace(storeA,storeB),csrf()).body());
             assertEquals("gap",gap.get("state").asString());
+            var gapCard = json.readTree(send(inquiries+"/"+gap.get("id").asString()+"/answer",ask,csrf()).body());
+            assertEquals("gap",gapCard.get("trace").get("status").asString());
+            assertEquals(0,gapCard.get("trace").get("requests").asInt());
+            assertFalse(gapCard.get("facts").has("compare.0.net"));
             String partial = inquiries+"/"+gap.get("id").asString()+"/evidence/";
             assertEquals(409,send(partial+"compare",null,null).statusCode());
             assertTrue(send(partial+"coverage",null,null).body().contains("订单仅到 1/2"));
@@ -646,6 +659,8 @@ class SessionTest {
             assertEquals(200, send(scope,null,null).statusCode());
             var b = json.readTree(send(route+second,"",csrf()).body()).get("stores");
             assertEquals(403,send(saved,null,null).statusCode());
+            assertEquals(403,send(answer,null,null).statusCode());
+            assertEquals(404,send(answer.replace(first,second),null,null).statusCode());
             assertEquals(403,send(saved+"/evidence/compare",null,null).statusCode());
             assertEquals(404,send(saved.replace(first,second)+"/evidence/compare",null,null).statusCode());
             assertEquals(404,send(saved.replace(first,second),null,null).statusCode());

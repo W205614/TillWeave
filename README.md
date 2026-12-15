@@ -115,6 +115,10 @@ Worker 在发布指标的同一事务内检查本期和受影响的下周窗口�
 
 仅允许 API 通过隔离网络调用，禁止把 8000 端口映射给浏览器或公网。服务从 `TW_AGENT_TOKEN_FILE` 读取内部调用令牌，从 `OPENAI_API_KEY_FILE` 读取模型密钥。也支持进程环境中对应的不带 `_FILE` 的变量，文件优先。模型密钥仅供 Python 调查服务进程使用。`GET /health` 只检查本地配置，不调用模型。[离线验证](CONTRIBUTING.md#只读调查服务) 无需模型凭据。
 
+API 设置 `TW_AGENT_URL` 和与服务一致的 `TW_AGENT_TOKEN_FILE`（或 `TW_AGENT_TOKEN`）后方可调用。升级前备份数据库并执行迁移至 022。模型等待期间不占用数据库事务。每次调查最多发起六次工具调用，总预算 30 秒。每步重新查验当前授权，模型只收到预定义问题与汇总数据，响应引用必须来自本次调查。仅向获准处理该数据的服务发送请求。
+
+对已有调查 `POST /api/companies/{company}/inquiries/{id}/answer` 提交例如 `{"question":"shortage"}`。可用 explain、shortage、before、without_refund、refund、doubt、recovery、coverage 等问题。可选的 store 必须与单店调查一致。每轮只启动一次。GET 同路径重新核验证据，POST 子路径 `/cancel` 停止后续调用，已发送的请求仍可能产生用量。缺数、未配置或失败时返回明确状态和可用的基础事实，只有 complete 表示已完成。过期后重新加载总览再调查。
+
 ## 窗口指标
 
 在经营总览点击“指标中心”，可按名称、来源、公式或维度查找指标，展开查看单位、时区、分母和适用条件。关闭说明后仍保留原查询。接口 `GET /api/companies/{company}/metrics` 使用和经营总览相同的成员权限及口径版本。

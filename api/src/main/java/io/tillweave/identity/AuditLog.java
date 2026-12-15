@@ -59,8 +59,13 @@ class AuditLog {
             select a.event_id,a.happened_at,a.actor_id,a.action,a.target,a.request_id,
                    case when a.action='RECOMPUTE_REQUESTED' then r.state
                         when a.action in ('UPLOAD_REQUESTED','UPLOAD_DUPLICATE') then u.state
+                        when a.action='INQUIRY_OPENED' and i.inquiry_id is not null then
+                            coalesce(i.result->>'status',case when i.cancelled then 'cancelled'
+                                when i.started_at<now()-interval '30 seconds' then 'timeout' else 'running' end)
                         else 'committed' end
             from tw.audit a
+            left join tw.inquiry_run i on a.action='INQUIRY_OPENED'
+                and i.tenant_id=a.tenant_id and i.inquiry_id=a.target
             left join tw.upload u on a.action in ('UPLOAD_REQUESTED','UPLOAD_DUPLICATE')
                 and u.tenant_id=a.tenant_id and u.upload_id=a.target
             left join tw.recompute r on a.action='RECOMPUTE_REQUESTED'
