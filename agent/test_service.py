@@ -9,7 +9,7 @@ import httpx
 
 from agent.service import MODEL, ENDPOINT, service
 
-STEP = {"question": "全是缺货造成的吗", "stores": 1, "required": ["breakdown"], "initial": {"compare.0.net": "-700.00"}, "history": []}
+STEP = {"question": "全是缺货造成的吗", "stores": 1, "required": [{"tool": "breakdown", "position": 0}], "initial": {"compare.0.net": "-700.00"}, "history": []}
 CALL = {"type": "function_call", "name": "breakdown", "arguments": '{"position":0}', "call_id": "call_1"}
 HISTORY = [{"call": "call_1", "tool": "breakdown", "position": 0, "facts": {"breakdown.0.item_1": "-480.00"}}]
 
@@ -68,6 +68,15 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent["input"][-1]["call_id"], "call_1")
         self.assertEqual(answer.json()["refs"], ["breakdown.0.item_1"])
         self.assertEqual(answer.json()["inputTokens"], 200)
+
+    async def test_required_store(self):
+        data = STEP | {"stores": 2, "required": [{"tool": "breakdown", "position": 1}]}
+        with patch.dict(STEP, data):
+            self.assertEqual((await self.request(CALL, [])).status_code, 502)
+            call = CALL | {"arguments": '{"position":1}'}
+            self.assertEqual((await self.request(call, [])).json()["position"], 1)
+            tool = next(t for t in self.sent["tools"] if t["name"] == "breakdown")
+            self.assertEqual(tool["parameters"]["properties"]["position"]["enum"], [1])
 
     async def test_untrusted_output(self):
         for output, history in [(message("compare.0.net"), []), (message("unknown"), HISTORY),

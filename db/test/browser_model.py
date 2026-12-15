@@ -18,10 +18,13 @@ def respond(payload):
     choice = payload["tool_choice"]
     refs = payload["text"]["format"]["schema"]["properties"]["refs"]["items"]["enum"]
     if isinstance(choice, dict):
-        name, position = choice["name"], 0
-    elif request["stores"] == 2 and len(calls) < 3:
-        name, position = "breakdown", len(calls)
+        name = choice["name"]
+        fn = next(t for t in payload["tools"] if t["name"] == name)
+        position, = fn["parameters"]["properties"]["position"]["enum"]
     else:
+        # Return a plausible but insufficient citation for the unfocused counterexample.
+        if request["question"].startswith("缺货前就开始掉了吗") and "coverage.0.focus" not in request["evidence"]:
+            refs = ["compare.0.net"]
         verdict = {"check": "orders", "refs": refs}
         return {"type": "message", "content": [{"type": "output_text", "text": json.dumps(verdict)}]}
     return {"type": "function_call", "name": name, "arguments": json.dumps({"position": position}),

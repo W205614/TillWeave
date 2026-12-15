@@ -64,10 +64,10 @@ class Session:
         print("TEST", json.dumps({"case": tag, "id": card["id"], "trace": trace}, separators=(",", ":")), flush=True)
         assert card["id"] == inquiry["id"]
         assert self.http.get(path+"/answer").raise_for_status().json() == card
-        for tool in {key.split(".")[0] for key in trace["refs"]}:
-            page = self.http.get(path+"/evidence/"+tool).raise_for_status().json()
+        for tool, position in {tuple(key.split(".")[:2]) for key in trace["refs"]}:
+            page = self.http.get(path+"/evidence/"+tool, params={"position": position}).raise_for_status().json()
             assert page["scope"] == inquiry["scope"]
-            assert all(card["facts"][tool+".0."+f["key"]] == f for f in page["facts"])
+            assert all(card["facts"][tool+"."+position+"."+f["key"]] == f for f in page["facts"])
         return card
 
 

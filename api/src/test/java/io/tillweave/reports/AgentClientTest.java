@@ -30,7 +30,7 @@ class AgentClientTest {
                     return;
                 }
                 var step = json.readTree(exchange.getRequestBody());
-                if (!step.path("required").get(0).asString().equals("breakdown")) {
+                if (!step.path("required").get(0).path("tool").asString().equals("breakdown")) {
                     exchange.sendResponseHeaders(400,-1);
                     return;
                 }
@@ -46,7 +46,7 @@ class AgentClientTest {
         try {
             var client = new AgentClient(json,"http://127.0.0.1:"+server.getAddress().getPort(),key,"");
             long budget = TimeUnit.SECONDS.toNanos(3);
-            var step = new AgentClient.Step("解释这次变化",1,List.of(InquiryEvidence.Tool.breakdown),
+            var step = new AgentClient.Step("解释这次变化",1,List.of(new InquiryAnswers.Use(InquiryEvidence.Tool.breakdown,0)),
                 Map.of("compare.0.net","-700.00"),List.of());
             assertEquals(InquiryEvidence.Tool.breakdown,client.step(step,budget).tool());
             assertEquals("invalid_output",assertThrows(AgentClient.Failure.class,()->client.step(step,budget)).reason);

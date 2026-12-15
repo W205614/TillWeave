@@ -77,7 +77,7 @@ async function investigate(sku?: string, focus?: EvidenceTarget) {
   result.value = data
   if (focus && focus.kind!=='store' && !data.stale) {
     const detail = focus.kind!=='line' || data.segments.length
-    await load(detail ? focus.kind : 'payment',false,focus.range)
+    await load(detail ? focus.kind : 'payment',!!focus.prior,focus.range)
     await nextTick()
     const section = focus.kind==='line' && (!focus.range || !detail) ? '.product[aria-pressed=true]' : '.records'
     dialog.value?.querySelector(section)?.scrollIntoView({block:'center'})

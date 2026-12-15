@@ -5,7 +5,7 @@ export MSYS_NO_PATHCONV=1
 source_dir=$(pwd -W 2>/dev/null || pwd)
 if [ "${1:-}" = worker ]; then
     image=$(docker build -q -f ../worker/Dockerfile.test ../worker)
-elif [ "${1:-}" = api ] || [ "${1:-}" = web ] || [ "${1:-}" = agent ]; then
+elif [ "${1:-}" = api ] || [ "${1:-}" = web ] || [ "${1:-}" = agent ] || [ "${1:-}" = agent-scenarios ]; then
     # Keep Maven diagnostics visible when BuildKit fails before test startup.
     mkdir -p ../api/target/maven-dependencies
     iidfile=../api/target/test-image-id-$1
@@ -15,6 +15,7 @@ elif [ "${1:-}" = api ] || [ "${1:-}" = web ] || [ "${1:-}" = agent ]; then
 fi
 mode=${1:-}
 requested=$mode
+if [ "$mode" = agent-scenarios ]; then mode=agent; fi
 if [ "$mode" = agent ]; then
     test "${TW_AGENT_ACCEPTANCE:-}" = synthetic
     test -n "${TW_AGENT_URL:-}"
@@ -73,7 +74,7 @@ if [ "$mode" = web ]; then
     TW_BROWSER_PASS=$(openssl rand -hex 24)
     export TW_BROWSER_PASS
     docker exec -e TW_BROWSER_PASS "$db" psql -X -U postgres -f /db/test/browser.sql
-    if [ "$requested" = agent ]; then
+    if [ "$requested" = agent ] || [ "$requested" = agent-scenarios ]; then
         set -- -e TW_AGENT_TOKEN -e TW_AGENT_URL
         mode=agent
     else
@@ -87,6 +88,11 @@ if [ "$mode" = web ]; then
         TW_API_ORIGIN="http://$(docker port "$db" 8080/tcp)"
         export TW_API_ORIGIN
         unset TW_AGENT_TOKEN TW_AGENT_URL
+        if [ "$requested" = agent-scenarios ]; then
+            publish_demo review --inquiry
+            python -u ../agent/scenarios.py
+            exit 0
+        fi
         python -u ../agent/acceptance.py partial
         publish_demo complete --inquiry
         python -u ../agent/acceptance.py complete
