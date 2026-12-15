@@ -90,6 +90,7 @@ class InquiryEvidence {
 
     private String gap(InquiryFrames.Period period) {
         if (period==null) return "未发布";
+        if (period.coverage()!=null && period.exclusions().contains("incomplete")) return period.coverage();
         if (period.received()<period.expected()) return "订单仅到 "+period.received()+"/"+period.expected();
         if (period.comparable()) return "完整";
         return switch (period.exclusions().getFirst()) {

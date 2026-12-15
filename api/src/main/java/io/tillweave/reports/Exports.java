@@ -91,7 +91,7 @@ class Exports {
     private static String period(Period p) {
         if (p == null) return amounts(null)+",未发布,";
         String status = p.exclusions().isEmpty() ? "完整" : String.join(" / ",p.exclusions());
-        if (p.expected()>p.received()) status += " 订单仅到 "+p.received()+"/"+p.expected();
+        status += " "+p.coverage();
         return amounts(p.amounts())+","+text(status)+","+p.version();
     }
 

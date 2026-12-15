@@ -97,13 +97,42 @@ class Uploads(unittest.TestCase):
     def test_supplement_uses_first_receipt_of_each_part(self):
         first = self.accepted("timely", "20:01:00", partial=True)
         self.assertEqual(execute(self.conn, claim(self.conn)), "waiting")
-        self.assertFalse(self.result(first)["late"])
+        snapshot = self.result(first)
+        self.assertFalse(snapshot["late"])
+        self.assertEqual(snapshot["deadline"], "2026-12-08T20:15:00+08:00")
+        self.assertEqual(snapshot["datasets"]["payment"], {
+            "received": 1, "expected": 2, "rows": 45, "checkedFen": "90000", "late": False,
+            "missing": ["payment-2.csv"]
+        })
+        self.assertEqual(snapshot["datasets"]["refund"]["rows"], 0)
+        self.assertEqual(snapshot["datasets"]["refund"]["missing"], [])
+        with self.conn.transaction():
+            scope(self.conn, FIRST)
+            self.assertIsNone(self.conn.execute("SELECT FROM tw.current_fact WHERE source='timely'").fetchone())
+            self.assertIsNone(self.conn.execute(
+                "SELECT result->>'net_fen' FROM tw.latest_metric WHERE source='timely'").fetchone()[0])
         last = self.accepted("timely", "20:15:00")
         self.assertEqual(execute(self.conn, claim(self.conn)), "succeeded")
         self.assertFalse(self.result(last)["late"])
+        self.assertNotIn("checkedFen", self.result(last)["datasets"]["payment"])
+        self.assertEqual(snapshot, self.result(first))
         late = self.accepted("delayed", "20:15:00.000001")
         self.assertEqual(execute(self.conn, claim(self.conn)), "succeeded")
         self.assertTrue(self.result(late)["late"])
+        self.assertTrue(self.result(late)["datasets"]["refund"]["late"])
+
+    def test_only_delayed_datasets_are_late(self):
+        first = self.accepted("parts", "20:01:00", partial=True)
+        self.assertEqual(execute(self.conn, claim(self.conn)), "waiting")
+        last = self.accepted("parts", "20:16:00")
+        self.assertEqual(execute(self.conn, claim(self.conn)), "succeeded")
+        groups = self.result(last)["datasets"]
+        self.assertTrue(groups["line"]["late"])
+        self.assertTrue(groups["payment"]["late"])
+        self.assertFalse(groups["inventory"]["late"])
+        self.assertFalse(groups["refund"]["late"])
+        self.assertEqual(groups["payment"]["rows"], 90)
+        self.assertFalse(self.result(first)["late"])
 
     def test_supplement(self):
         self.enqueue("uploaded", day="01")
@@ -135,7 +164,8 @@ class Uploads(unittest.TestCase):
         self.assertEqual(self.result(job)["reason"], "digest mismatch")
         job = self.enqueue("invalid", corrupt=True)
         self.assertEqual(execute(self.conn, claim(self.conn)), "rejected")
-        self.assertEqual(self.result(job), {"file":"payment-1.csv","row":2,"reason":"amount_fen"})
+        self.assertEqual(self.result(job), {"file":"payment-1.csv","row":2,"reason":"amount_fen",
+                                            "deadline":"2026-12-08T20:15:00+08:00"})
         job = self.enqueue("mixed", wrong=True)
         self.assertEqual(execute(self.conn, claim(self.conn)), "rejected")
         self.assertEqual(self.result(job)["reason"], "store not authorized")

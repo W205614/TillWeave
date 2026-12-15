@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @RestController
@@ -44,7 +45,7 @@ class Overview {
     }
 
     record Period(UUID version, Instant published, List<String> exclusions, int received,
-                  int expected, Amounts amounts, List<String> cumulative) {}
+                  int expected, String coverage, Amounts amounts, List<String> cumulative) {}
     record Alert(UUID id, int revision, String conclusion, String status, String owner, int version) {}
     record Row(Store store, Period current, Period baseline, String difference, Alert alert) {}
     enum Phase { scheduled, ongoing, ended }
@@ -56,6 +57,33 @@ class Overview {
 
     static String yuan(BigInteger fen) {
         return new BigDecimal(fen, 2).toPlainString();
+    }
+
+    private static String coverage(JsonNode result) {
+        var states = new StringJoiner("、");
+        var sources = result.path("sources");
+        for (String key : List.of("payment","refund","line","inventory")) {
+            String label = switch (key) {
+                case "payment" -> "订单";
+                case "refund" -> "退款";
+                case "line" -> "商品行";
+                default -> "库存";
+            };
+            var part = sources.path(key);
+            if (part.isMissingNode()) {
+                states.add(label+(key.equals("inventory") ? "未接入" : "未交"));
+                continue;
+            }
+            int received = part.get("received").asInt();
+            int expected = part.get("expected").asInt();
+            if (received<expected) states.add(label+"仅到 "+received+"/"+expected);
+            else if (!part.get("posted").asBoolean()) states.add(label+"齐片待入账");
+            else if (key.equals("refund") && result.path("refund_fen").asLong(-1)==0
+                    || key.equals("payment") && result.path("orders").asLong(-1)==0) {
+                states.add(label+"已确认零笔");
+            } else states.add(label+"已入账");
+        }
+        return states.toString();
     }
 
     private Period period(UUID version, Instant published, boolean stale, String result) {
@@ -77,7 +105,7 @@ class Overview {
             }
         }
         return new Period(version,published,reasons,payment.path("received").asInt(0),
-            payment.path("expected").asInt(0),amounts,series);
+            payment.path("expected").asInt(0),coverage(data),amounts,series);
     }
 
     private static BigInteger fen(String value) {

@@ -24,6 +24,7 @@ class QualityError(ValueError):
         self.file = file
         self.row = row
         self.reason = reason
+        self.deadline = None
         super().__init__(f"{file}:{row} {reason}")
 
 
@@ -147,7 +148,11 @@ def validate(manifest: bytes, uploads: dict[str, bytes], allowed_stores: set[str
     for file in data["files"]:
         name = file["file"]
         if name in uploads:
-            parts[name] = parse_part(file, uploads[name], data["start"], data["end"])
+            try:
+                parts[name] = parse_part(file, uploads[name], data["start"], data["end"])
+            except QualityError as error:
+                error.deadline = data["deadline"]
+                raise
         else:
             missing.append(name)
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()

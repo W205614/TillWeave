@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { post, request, RequestError, type Scope } from './api'
-import { stamp } from './report'
 import { interval, preview, type WindowFields } from './uploadPreview'
+import { datasets, stamp } from './report'
+import DeliveryReceipts from './DeliveryReceipts.vue'
 
 const { scope } = defineProps<{ scope: Scope }>()
 const emit = defineEmits<{ expired: [] }>()
@@ -22,7 +23,7 @@ const reasons: Record<string,string> = {
   'processing failure':'服务处理失败，请联系管理员'
 }
 type Outcome = Partial<WindowFields> & { file?: string; row?: number; reason?: string; batch?: string; revision?: number
-  missing?: string[]; late?: boolean; delivery?: string; version?: string }
+  deadline?: string; missing?: string[]; late?: boolean; delivery?: string; version?: string }
 type Job = { id: string; store: string; state: string; created: string; result: Outcome | null }
 type Ticket = { id: string; duplicate: boolean }
 const selected = ref(scope.stores[0]?.id)
@@ -214,9 +215,15 @@ onUnmounted(() => {
           </div>
           <div v-if="job.result.missing?.length" class="gap">缺少 {{ job.result.missing.join('、') }}</div>
           <div v-if="job.result.reason" class="loss">
+            <div v-if="job.state==='rejected' && job.result.file">
+              {{ datasets[job.result.file.split('-')[0] as keyof typeof datasets] || '清单' }}校验失败，本次未入账
+              <small v-if="job.result.deadline"> · 交付截止 {{ stamp(job.result.deadline) }}</small>
+            </div>
             {{ job.result.file }} <span v-if="job.result.row">第 {{ job.result.row }} 行</span>
             {{ reasons[job.result.reason] || job.result.reason }}
           </div>
+          <DeliveryReceipts v-if="job.result.delivery" :path="path" :job="job" :store="store.id"
+                            @expired="emit('expired')"/>
         </template>
         <details>
           <summary>任务与版本</summary>

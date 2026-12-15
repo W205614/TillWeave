@@ -1,5 +1,6 @@
 import hashlib
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -12,6 +13,7 @@ class Receipt:
     delivery_id: UUID
     missing: tuple[str, ...]
     late: bool
+    received: dict[str, datetime]
 
 
 def scope(conn, tenant):
@@ -56,9 +58,13 @@ def save(conn, batch: Batch, accepted_at):
 
     # Serialize supplements for one delivery, including disjoint shards.
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (str(delivery_id),))
-    saved = dict(conn.execute("""
-        SELECT filename,digest FROM tw.delivery_part WHERE delivery_id=%s
-    """, (delivery_id,)))
+    saved = {}
+    received = {}
+    for name, digest, stamp in conn.execute("""
+        SELECT filename,digest,received_at FROM tw.delivery_part WHERE delivery_id=%s
+    """, (delivery_id,)):
+        saved[name] = digest
+        received[name] = stamp
     for name, part in batch.parts.items():
         if name in saved:
             if saved[name] != part.digest:
@@ -68,9 +74,7 @@ def save(conn, batch: Batch, accepted_at):
             INSERT INTO tw.delivery_part(tenant_id,delivery_id,filename,digest,content,received_at)
             VALUES (tw.current_tenant(),%s,%s,%s,%s,%s)
         """, (delivery_id, name, part.digest, part.content, accepted_at))
+        received[name] = accepted_at
     missing = tuple(name for name in batch.missing if name not in saved)
-    late, = conn.execute("""
-        SELECT (CASE WHEN %s THEN %s ELSE max(received_at) END)
-               > %s::timestamptz FROM tw.delivery_part WHERE delivery_id=%s
-    """, (bool(missing), accepted_at, data["deadline"], delivery_id)).fetchone()
-    return Receipt(delivery_id, missing, late)
+    last = accepted_at if missing else max(received.values())
+    return Receipt(delivery_id, missing, last > datetime.fromisoformat(data["deadline"]), received)

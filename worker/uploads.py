@@ -63,6 +63,32 @@ def read(conn, lease):
     return validate(files.pop("manifest.json"), files, {shop}), accepted_at
 
 
+def datasets(data, receipt, accepted_at):
+    received = receipt.received
+    deadline = datetime.fromisoformat(data["deadline"])
+    result = {}
+    for part in data["files"]:
+        name = part["file"]
+        kind = name.split("-")[0]
+        item = result.setdefault(kind, {"received": 0, "expected": 0, "rows": 0,
+                                        "missing": [], "late": False})
+        item["expected"] += 1
+        if name not in received:
+            item["missing"].append(name)
+            item["late"] |= accepted_at > deadline
+            continue
+        item["received"] += 1
+        item["rows"] += part["rows"]
+        item["late"] |= received[name] > deadline
+        # Controls are verified per shard. Never expose a second total for posted facts.
+        if receipt.missing and part["amount_fen"] is not None:
+            item["checkedFen"] = item.get("checkedFen", 0) + part["amount_fen"]
+    for item in result.values():
+        if "checkedFen" in item:
+            item["checkedFen"] = str(item["checkedFen"])
+    return result
+
+
 def process(conn, lease):
     batch, accepted_at = read(conn, lease)
     data = batch.manifest
@@ -74,6 +100,7 @@ def process(conn, lease):
         receipt = save(conn, batch, accepted_at)
         if not receipt.missing:
             post(conn, lease.tenant, {store}, receipt.delivery_id)
+        summary = datasets(data, receipt, accepted_at)
         # Do not commit an expired attempt's staged facts.
         previous = conn.execute("""
             SELECT m.source,m.starts_at,m.ends_at
@@ -93,6 +120,7 @@ def process(conn, lease):
         outcome = {"batch": data["batch"], "revision": data["revision"],
                    "store": store, "source": data["source"], "start": data["start"], "end": data["end"],
                    "delivery": str(receipt.delivery_id), "version": str(versions[current]),
+                   "deadline": data["deadline"], "datasets": summary,
                    "missing": list(receipt.missing), "late": receipt.late}
         finish(conn, lease, state, outcome)
     return state
@@ -104,8 +132,11 @@ def execute(conn, lease):
     except LeaseLost:
         raise
     except QualityError as error:
+        failure = {"file": error.file, "row": error.row, "reason": error.reason}
+        if error.deadline:
+            failure["deadline"] = error.deadline
         with conn.transaction():
-            finish(conn, lease, "rejected", {"file": error.file, "row": error.row, "reason": error.reason})
+            finish(conn, lease, "rejected", failure)
         return "rejected"
     except (PermissionError, LookupError, StaleInput):
         with conn.transaction():

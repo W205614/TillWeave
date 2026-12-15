@@ -109,6 +109,36 @@ class Uploads {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
 
+    record Snapshot(UUID id, Instant created, String state, JsonNode result) {}
+    record Receipts(Instant checked, Snapshot original, Snapshot latest) {}
+
+    @GetMapping("/{job}/receipts")
+    @Transactional
+    Receipts receipts(@PathVariable UUID company, @PathVariable UUID job, @RequestParam UUID store,
+                      Principal user, HttpSession session) {
+        var actor = authorize(company,user,session);
+        if (access.stores(actor).stream().noneMatch(s -> s.id().equals(store))) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        // A delivery identifies one immutable manifest revision, including its source and store.
+        return db.sql("""
+            select statement_timestamp(),u.upload_id,u.created_at,u.state,u.result,
+                   latest.upload_id,latest.created_at,latest.state,latest.result
+            from tw.upload u join lateral (
+                select upload_id,created_at,state,result from tw.upload v
+                where v.tenant_id=u.tenant_id and v.store_id=u.store_id
+                  and v.created_at>=u.created_at and v.result->>'delivery'=u.result->>'delivery'
+                order by v.created_at desc,v.upload_id desc limit 1
+            ) latest on true
+            where u.store_id=? and u.upload_id=?
+            """).params(store,job).query((rs,i) -> new Receipts(rs.getTimestamp(1).toInstant(),
+                new Snapshot(rs.getObject(2,UUID.class),rs.getTimestamp(3).toInstant(),rs.getString(4),
+                    json.readTree(rs.getString(5))),
+                new Snapshot(rs.getObject(6,UUID.class),rs.getTimestamp(7).toInstant(),rs.getString(8),
+                    json.readTree(rs.getString(9)))))
+            .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
     @GetMapping
     @Transactional
     History history(@PathVariable UUID company, Principal user, HttpSession session,
@@ -119,7 +149,7 @@ class Uploads {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         var jobs = db.sql("""
-            select u.upload_id,s.name,u.state,u.created_at,u.result
+            select u.upload_id,s.name,u.state,u.created_at,u.result-'datasets'
             from tw.upload u join tw.store s using(tenant_id,store_id)
             where u.store_id=? order by u.created_at desc,u.upload_id desc limit 21 offset ?
             """).params(store,20L*page).query((rs,i) ->

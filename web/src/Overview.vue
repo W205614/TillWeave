@@ -185,6 +185,11 @@ onUnmounted(() => {
             <span v-if="report.phase !== 'ended'" class="gap">{{ report.phase === 'scheduled' ? '未开始' : '进行中' }} · 上周{{ status(row.baseline) }}</span>
             <span v-else-if="row.difference !== null" class="ok">两期完整</span>
             <span v-else class="gap">本期{{ status(row.current) }} · 上周{{ status(row.baseline) }}，暂不能比较</span>
+            <details v-if="row.current || row.baseline">
+              <summary>数据集覆盖</summary>
+              <div v-if="row.current">本期 · {{ row.current.coverage }}</div>
+              <div v-if="row.baseline">上周 · {{ row.baseline.coverage }}</div>
+            </details>
             <button v-if="row.alert" class="decline" @click="decline=row">
               净销售下降 · {{ conclusions[row.alert.conclusion] }} · {{ progress[row.alert.status] }}
             </button>
