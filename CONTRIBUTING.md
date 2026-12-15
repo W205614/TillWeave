@@ -16,6 +16,8 @@ API 使用 Java 21、Maven、Spring Boot 4.2.0 与 PostgreSQL JDBC。运行 `sh 
 
 如果 API 检查在容器启动前失败，请在 BuildKit 日志中定位首个 Maven 错误，区分依赖下载、编译和打包测试。镜像 ID 写入已忽略的 `api/target/test-image-id`。构建成功后还需确认独立 PostgreSQL 环境中的完整测试结果。
 
+API 和浏览器测试通过 BuildKit 的命名上下文读取 `api/target/maven-dependencies`。本地脚本自动创建该目录，空目录可正常构建。CI 以运行平台、POM 和测试 Dockerfile 为缓存键，仅在主线 API 作业成功后保存测试容器内 Maven 下载的依赖。PR 作业只恢复匹配的依赖。目录中不得放置配置、凭据或业务数据，测试镜像和项目构建结果不进入这份缓存。
+
 Compose 开发环境按 [README](README.md) 启动，已包含初始化步骤。使用 Docker Compose v2.30+ 和 OpenSSL 运行 `sh db/test-compose.sh`，无需提供机密。脚本使用随机项目名和独立卷，重建容器后检查数据，再故意修改容器内的迁移副本。预期迁移退出 3，探测服务保持未启动，测试整体退出 0。测试移除本次容器和网络，保留输出所列的合成数据卷。
 
 仅在专用新集群的目标库由管理员一次性执行 `psql -X -f db/bootstrap.sql`。该脚本创建集群角色并限制目标库的默认权限。三个角色初始无口令，使用远程连接前通过安全通道分别配置认证。请勿在共享集群使用。

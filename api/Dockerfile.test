@@ -3,5 +3,7 @@ WORKDIR /app
 COPY pom.xml .
 COPY src src
 RUN --mount=type=cache,id=tw-test-maven,target=/cache \
+    --mount=type=bind,from=mavenrepo,target=/seed \
+    cp -R /seed/. /cache/ && \
     mvn -B -ntp -Dmaven.repo.local=/cache -Dtest=PasswordTest package && cp -r /cache /repo
 ENTRYPOINT ["mvn","-B","-ntp","-o","-Dmaven.repo.local=/repo","test"]
