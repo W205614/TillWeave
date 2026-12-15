@@ -69,6 +69,89 @@ class SessionTest {
     }
 
     @Test
+    void manualHandling() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String company = "a0000000-0000-0000-0000-000000000001";
+        var json = new JsonMapper();
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var add = db.prepareStatement("insert into tw.account(login,password_hash) values ('triage',?),('captain',?)");
+             var seed = db.createStatement()) {
+            add.setString(1,encoder.encode(password));
+            add.setString(2,encoder.encode(password));
+            add.executeUpdate();
+            seed.executeUpdate("""
+                insert into tw.member(tenant_id,account_id,role,can_assign)
+                select tenant_id,account_id,case login when 'triage' then 'HQ' else 'MANAGER' end,login='triage'
+                from tw.tenant cross join tw.account where login in ('triage','captain') and name='甲企业'
+                """);
+            seed.executeUpdate("""
+                insert into tw.store_grant select tenant_id,account_id,store_id
+                from tw.store join tw.member using(tenant_id) join tw.account using(account_id)
+                where code='A' and login in ('triage','captain')
+                """);
+            String select = "session/companies/"+company;
+            assertEquals(204,send("login","username=captain&password="+password,csrf()).statusCode());
+            assertEquals(200,send(select,"",csrf()).statusCode());
+            var hq = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+            assertEquals(204,send(hq,"login","username=triage&password="+password,csrf(hq)).statusCode());
+            assertEquals(200,send(hq,select,"",csrf(hq)).statusCode());
+            String root = "companies/"+company;
+            var report = json.readTree(send(root+"/overview",null,null).body());
+            var alert = report.get("rows").get(0).get("alert");
+            String path = root+"/declines/"+alert.get("id").asString()+"/handling";
+            var timeline = json.readTree(send(path,null,null).body());
+            String actor = timeline.get("actor").asString();
+            assertTrue(timeline.get("canHandle").asBoolean());
+            assertFalse(timeline.get("canAssign").asBoolean());
+            assertTrue(timeline.get("handlers").isEmpty());
+            assertTrue(send(hq,path,null,null).body().contains("captain"));
+            String assignment = """
+                {"request":"%s","evidence":1,"version":0,"operation":"ASSIGN","owner":"%s","note":""}
+                """.formatted(UUID.randomUUID(),actor);
+            assertEquals(403,send(path,assignment,csrf()).statusCode());
+            assertEquals(404,send(hq,path,assignment.replace(actor,UUID.randomUUID().toString()),csrf(hq)).statusCode());
+            assertEquals(200,send(hq,path,assignment,csrf(hq)).statusCode());
+            String confirm = """
+                {"request":"%s","evidence":1,"version":1,"operation":"CONFIRM","owner":"%s","note":"核实"}
+                """;
+            var first = confirm.formatted(UUID.randomUUID(),actor);
+            var second = confirm.formatted(UUID.randomUUID(),actor);
+            assertEquals(409,send(path,first.replace("\"evidence\":1","\"evidence\":2"),csrf()).statusCode());
+            assertEquals(400,send(path,first.replace("CONFIRM","RESOLVE"),csrf()).statusCode());
+            assertEquals(400,send(path,first.replace("CONFIRM","DISMISS").replace("核实"," "),csrf()).statusCode());
+            var token = csrf();
+            var gate = new java.util.concurrent.CyclicBarrier(2);
+            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var a = pool.submit(() -> { gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                    return send(path,first,token).statusCode(); });
+                var b = pool.submit(() -> { gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                    return send(path,second,token).statusCode(); });
+                assertEquals(java.util.Set.of(200,409),java.util.Set.of(a.get(),b.get()));
+                var winner = a.get()==200 ? first : second;
+                assertEquals(200,send(path,winner,csrf()).statusCode());
+                assertEquals(409,send(path,winner.replace("核实","替换"),csrf()).statusCode());
+            }
+            String resolve = """
+                {"request":"%s","evidence":1,"version":2,"operation":"RESOLVE","owner":"%s",
+                 "note":"补货","effectiveAt":"2026-12-08T21:00:00+08:00"}
+                """.formatted(UUID.randomUUID(),actor);
+            assertEquals(200,send(path,resolve,csrf()).statusCode());
+            assertEquals(200,send(path,resolve,csrf()).statusCode());
+            var entries = json.readTree(send(hq,path,null,null).body()).get("entries");
+            assertEquals(3,entries.size());
+            assertEquals("RESOLVED",entries.get(0).get("status").asString());
+            assertEquals("补货",entries.get(0).get("note").asString());
+            var audits = seed.executeQuery("select count(*) from tw.audit where action='DECLINE_CONFIRM'");
+            assertTrue(audits.next());
+            assertEquals(1,audits.getInt(1));
+            seed.executeUpdate("""
+                update tw.member set active=false where account_id=(select account_id from tw.account where login='captain')
+                """);
+            assertEquals(403,send(path,resolve,csrf()).statusCode());
+        }
+    }
+
+    @Test
     void scheduleRequiresExplicitGrantAndLatestRule() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
         String company = "a0000000-0000-0000-0000-000000000001";
