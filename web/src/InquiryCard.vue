@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError } from './api'
 import Review from './Review.vue'
 import Trend from './Trend.vue'
-import { type EvidenceTarget, clockLabel, clockSeconds, windowLabel, stamp, type Report, type Row } from './report'
+import { type EvidenceTarget, type InquirySelection, clockLabel, clockSeconds, windowLabel, stamp, type Report, type Row } from './report'
 
 type Segment = {start:number; end:number; state:string; change:string; current:string; baseline:string}
 type Fact = {label:string; value:string; observation:string|null; sku:string|null; segment:Segment|null}
@@ -11,10 +11,10 @@ type Card = {
   id:string; facts:Record<string,Fact>; nextCheck:string|null
   trace:{status:string; question:string|null; refs:string[]; requests:number}
 }
-const { company, report, row, selection } = defineProps<{
-  company:string; report:Report; row?:Row; selection?:{sku:string; from?:number; until?:number}
+const { company, report, row, selection, conflict } = defineProps<{
+  company:string; report:Report; row?:Row; selection?:InquirySelection; conflict:boolean
 }>()
-const emit = defineEmits<{expired:[]; refresh:[]; locate:[target:EvidenceTarget]}>()
+const emit = defineEmits<{expired:[]; refresh:[]; conflict:[status:number]; locate:[target:EvidenceTarget]}>()
 const endpoint = `companies/${company}/inquiries`
 const questions:Record<string,string> = {
   explain:'解释这次变化', shortage:'全是缺货造成的吗？', before:'缺货前就开始掉了吗？',
@@ -132,10 +132,7 @@ function failed(e:unknown) {
   card.value = undefined
   if (e instanceof RequestError) {
     if ([401,403].includes(e.status)) return emit('expired')
-    if ([404,409].includes(e.status)) {
-      error.value = '范围或证据已失效，请刷新总览后重新调查。'
-      return
-    }
+    if ([404,409].includes(e.status)) return emit('conflict',e.status)
   }
   error.value = '调查暂不可用，请重试。'
 }
@@ -208,7 +205,12 @@ onUnmounted(() => controller.abort())
 
 <template>
   <article class="inquiry" :aria-label="scopeTitle+'调查'">
-    <div class="ask">
+    <div v-if="conflict" role="alert">
+      <strong>{{ scopeTitle }} · 调查范围或证据已失效</strong>
+      <p>已发出的请求仍可能计费。请等本批数据发布完成后刷新，核对新数据再提问。刷新不会自动发起调查。</p>
+      <button class="first" @click="emit('refresh')">刷新调查范围</button>
+    </div>
+    <div v-else class="ask">
       <strong>{{ scopeTitle }} · 只读调查</strong>
       <button class="first" :disabled="busy" @click="ask(gap?'coverage':'explain')">
         {{ gap ? '核对数据缺口' : '解释这次变化' }}
@@ -219,13 +221,13 @@ onUnmounted(() => controller.abort())
       <button v-if="pending" :disabled="cancelling" @click="cancel">取消调查</button>
     </div>
     <small v-if="selection">商品实付按全时段，销量按所选区间。净销售、支付和退款均为整店全时段，不能与商品数据相加。</small>
-    <div v-if="choices" class="options">
+    <div v-if="choices && !conflict" class="options">
       <button v-for="key in ['shortage','before','without_refund','refund','doubt','recovery']"
               :key="key" @click="ask(key)">{{ questions[key] }}</button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="busy" aria-live="polite">{{ pending ? notice || '正在调查，最长等待 30 秒…' : '正在核对范围和版本…' }}</p>
-    <div v-if="card && !pending" class="answer" aria-live="polite">
+    <div v-if="card && !pending && !conflict" class="answer" aria-live="polite">
       <strong>{{ card.trace.question ? questions[card.trace.question] : '本轮未执行' }}</strong>
       <p v-if="!complete" class="notice">{{ incomplete[card.trace.status] ?? '本轮未完成分析。' }}</p>
       <template v-else>

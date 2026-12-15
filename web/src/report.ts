@@ -34,6 +34,8 @@ export interface Row {
   difference: string | null
 }
 
+export interface InquirySelection { sku: string; from?: number; until?: number }
+
 export interface EvidenceTarget {
   prior?:boolean
   row: Row

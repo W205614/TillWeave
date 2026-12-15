@@ -7,7 +7,7 @@ import FollowUp from './FollowUp.vue'
 import DeclineHistory from './DeclineHistory.vue'
 import {
   conclusions, progress, lostAccess, money, windowLabel, stamp, status,
-  type EvidenceTarget, type Published, type Report, type Row, type WindowDirectory
+  type EvidenceTarget, type InquirySelection, type Published, type Report, type Row, type WindowDirectory
 } from './report'
 import InquiryCard from './InquiryCard.vue'
 import Investigation from './Investigation.vue'
@@ -22,6 +22,8 @@ const emit = defineEmits<{ expired: [] }>()
 const board = ref<InstanceType<typeof TaskBoard>>()
 const report = shallowRef<Report>()
 const selected = shallowRef<Row>()
+const restored = shallowRef<InquirySelection>()
+const conflict = ref(false)
 const evidence = shallowRef<EvidenceTarget>()
 const decline = shallowRef<Row>()
 const choices = shallowRef(scope.stores)
@@ -36,6 +38,7 @@ const periodWindow = ref(false)
 const periodView = ref<InstanceType<typeof PeriodReports>>()
 const notice = ref('')
 const store = ref('')
+let appliedStore = ''
 const start = ref('')
 const end = ref('')
 const filters = ref(false)
@@ -70,7 +73,7 @@ async function download() {
   }
 }
 
-function useWindow(item: Published) {
+function useWindow(item: Pick<Published,'day'|'start'|'end'|'source'>) {
   day.value = item.day
   start.value = item.start
   end.value = item.end
@@ -84,8 +87,39 @@ function choose(item: Published, location: string) {
   refresh()
 }
 
+async function inquiryConflict(status: number) {
+  conflict.value = true
+  // A 404 can mean either an evicted snapshot or a store no longer in scope.
+  if (status!==404) return
+  const signal = pending!.signal
+  try {
+    const now = await request<Scope>(`companies/${scope.company}/scope`,{signal})
+    if (!signal.aborted && (now.role!==scope.role || lostAccess(choices.value,now.stores))) emit('expired')
+  } catch {
+    if (!signal.aborted) emit('expired')
+  }
+}
+
+async function refreshInquiry(selection?: InquirySelection) {
+  const id = selected.value?.store.id
+  selected.value = undefined
+  store.value = appliedStore
+  useWindow(report.value!)
+  const data = await refresh()
+  if (!data || !id) return
+  const row = data.rows.find(r=>r.store.id===id)
+  if (!row || row.difference===null) {
+    notice.value = '原门店两期暂不可比，请核对数据状态后再调查。'
+    return
+  }
+  restored.value = selection
+  selected.value = row
+}
+
 async function refresh(mode: 'latest' | 'today' | 'manual' = 'manual') {
   pending?.abort()
+  conflict.value = false
+  restored.value = undefined
   report.value = undefined
   loading.value = true
   error.value = ''
@@ -126,9 +160,11 @@ async function refresh(mode: 'latest' | 'today' | 'manual' = 'manual') {
     if (signal.aborted) return
     if (lostAccess(choices.value,data.authorized)) return emit('expired')
     day.value = data.day
+    appliedStore = store.value
     choices.value = data.authorized
     report.value = data
     filters.value = false
+    return data
   } catch (e) {
     if (signal.aborted) return
     if (e instanceof RequestError) {
@@ -265,13 +301,15 @@ onUnmounted(() => {
       </article>
       <InquiryCard v-if="report.phase === 'ended' && (report.rows.length>1 || report.rows[0]?.difference===null)"
                    :key="report.trace" :company="scope.company" :report="report"
-                   @locate="evidence=$event" @refresh="refresh()" @expired="emit('expired')"/>
+                   :conflict="conflict" @conflict="inquiryConflict"
+                   @locate="evidence=$event" @refresh="refreshInquiry()" @expired="emit('expired')"/>
       <DeclineHistory v-if="decline?.alert" :alert="decline.alert" :row="decline" :report="report"
                       :company="scope.company" @close="decline=undefined" @expired="emit('expired')"
                       @updated="(s,o,v)=>{updateStatus(decline!.alert!.id,s,o,v);board?.refresh()}" @refresh="decline=undefined; refresh()"/>
       <Investigation v-if="selected" :row="selected" :report="report" :company="scope.company"
-                     @handle="decline=selected; selected=undefined" @locate="evidence=$event" @refresh="selected=undefined; refresh()"
-                     @close="selected = undefined" @expired="emit('expired')"/>
+                     :restored="restored" :conflict="conflict" @conflict="inquiryConflict"
+                     @handle="decline=selected; selected=restored=undefined" @locate="evidence=$event" @refresh="refreshInquiry"
+                     @close="selected=restored=undefined" @expired="emit('expired')"/>
       <Investigation v-if="evidence" :row="evidence.row" :report="report" :company="scope.company"
                      :target="evidence" @close="evidence=undefined" @expired="emit('expired')"/>
       <details>

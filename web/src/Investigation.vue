@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId } from 'vue'
 import { request, RequestError } from './api'
 import InquiryCard from './InquiryCard.vue'
-import { clockLabel, clockSeconds, money, windowLabel, stamp, type Row, type Report, type EvidenceTarget } from './report'
+import { clockLabel, clockSeconds, money, windowLabel, stamp, type Row, type Report, type EvidenceTarget, type InquirySelection } from './report'
 
 type Sales = { paid: string; orders: number; units: string }
 type Segment = { start: number; end: number; state: string; current: string; baseline: string; change: string }
@@ -17,11 +17,13 @@ type Entry = {
 }
 type Page = { events: Entry[]; more: boolean; stale: boolean }
 
-const { row, company, report, target } = defineProps<{
+const { row, company, report, target, restored, conflict = false } = defineProps<{
   row: Row; company: string; report: Report; target?:EvidenceTarget
+  restored?:InquirySelection; conflict?:boolean
 }>()
 const title = useId()
-const emit = defineEmits<{ close: []; expired: []; handle: []; locate:[target:EvidenceTarget]; refresh:[] }>()
+const emit = defineEmits<{ close: []; expired: []; handle: []; locate:[target:EvidenceTarget]
+  refresh:[selection?:InquirySelection]; conflict:[status:number] }>()
 const dialog = ref<HTMLDialogElement>()
 const result = shallowRef<Findings>()
 const active = computed(() => result.value?.products.find(p => p.sku === result.value?.selected))
@@ -31,6 +33,7 @@ const entries = shallowRef<Page>()
 type Range = Pick<Segment,'start'|'end'>
 const segment = shallowRef<Range>()
 const requestedSku = ref<string>()
+const resetScope = ref(false)
 const selection = computed(() => {
   if (!active.value || (!requestedSku.value && !segment.value)) return
   return {sku:active.value.sku,from:segment.value?.start,until:segment.value?.end}
@@ -66,14 +69,34 @@ async function fetchData<T>(path: string, query: URLSearchParams) {
   }
 }
 
-async function investigate(sku?: string, focus?: EvidenceTarget) {
+async function investigate(sku?: string, focus?: EvidenceTarget, resume?: InquirySelection) {
   const query = new URLSearchParams(pair)
+  resetScope.value = false
   requestedSku.value = sku
   if (sku) query.set('sku',sku)
   result.value = undefined
   entries.value = undefined
-  const data = await fetchData<Findings>('investigation',query)
+  let data = await fetchData<Findings>('investigation',query)
   if (!data) return
+  let range: Range | undefined
+  if (resume && !data.stale) {
+    // Check membership before requesting a SKU. An unavailable SKU also returns 404.
+    if (data.products.some(p=>p.sku===resume.sku)) {
+      if (data.selected!==resume.sku) {
+        query.set('sku',resume.sku)
+        data = await fetchData<Findings>('investigation',query)
+        if (!data) return
+      }
+      requestedSku.value = resume.sku
+      if (resume.from!==undefined && resume.until!==undefined) {
+        const end = data.segments.at(-1)?.end
+        if (end && resume.from>=0 && resume.from<resume.until && resume.until<=end) {
+          range = {start:resume.from,end:resume.until}
+        } else requestedSku.value = undefined
+      }
+    }
+    resetScope.value = !requestedSku.value
+  }
   result.value = data
   if (focus && focus.kind!=='store' && !data.stale) {
     const detail = focus.kind!=='line' || data.segments.length
@@ -81,7 +104,7 @@ async function investigate(sku?: string, focus?: EvidenceTarget) {
     await nextTick()
     const section = focus.kind==='line' && (!focus.range || !detail) ? '.product[aria-pressed=true]' : '.records'
     dialog.value?.querySelector(section)?.scrollIntoView({block:'center'})
-  } else await load(data.segments.length ? 'line' : 'payment',false)
+  } else await load(data.segments.length ? 'line' : 'payment',false,range)
 }
 
 async function load(type: Kind, baseline: boolean, range?: Range, index = 0) {
@@ -125,7 +148,7 @@ function selectRange() {
 
 onMounted(() => {
   dialog.value?.showModal()
-  investigate(target?.sku,target)
+  investigate(target?.sku,target,restored)
 })
 onUnmounted(() => pending?.abort())
 </script>
@@ -141,16 +164,20 @@ onUnmounted(() => pending?.abort())
       <p v-if="error" role="alert">{{ error }} <button @click="result ? load(kind,prior,segment,page) : investigate(requestedSku)">重试</button></p>
       <p v-else-if="!result" aria-live="polite">正在读取两期证据…</p>
       <template v-if="result">
-        <p class="gap" v-if="result.stale || entries?.stale">已有新输入，以下为原版本证据。请返回总览刷新。</p>
-        <button v-else-if="!target && row.alert?.conclusion==='active'" @click="emit('handle')">查看并处理本次告警</button>
+        <p class="gap" v-if="result.stale || entries?.stale">已有新输入，以下为原版本证据。
+          <button v-if="!target && !conflict" @click="emit('refresh',selection)">刷新调查范围</button>
+        </p>
+        <button v-else-if="!target && !conflict && row.alert?.conclusion==='active'" @click="emit('handle')">查看并处理本次告警</button>
+        <p v-if="resetScope && !selection" class="gap" role="status">原商品或区间已不可用，已恢复整店调查。</p>
         <div class="impact">
           <div>净销售变化<strong>{{ money(row.difference) }}</strong></div>
           <div>支付变化<strong>{{ money(result.paidChange) }}</strong></div>
           <div>退款变化<strong>{{ money(result.refundChange) }}</strong></div>
         </div>
-        <InquiryCard v-if="!target && !result.stale && !entries?.stale" :company="company" :report="report" :row="row"
+        <InquiryCard v-if="!target && (conflict || (!result.stale && !entries?.stale))" :company="company" :report="report" :row="row"
                      :key="JSON.stringify(selection)" :selection="selection"
-                     @locate="emit('locate',$event)" @refresh="emit('refresh')"
+                     :conflict="conflict" @conflict="emit('conflict',$event)"
+                     @locate="emit('locate',$event)" @refresh="emit('refresh',selection)"
                      @expired="emit('expired')"/>
         <article class="panel">
           <h3>商品实付贡献</h3>
