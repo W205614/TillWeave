@@ -597,6 +597,27 @@ class SessionTest {
             assertEquals(created.body(),send(stores,data,csrf()).body());
             String directory = "companies/"+company+"/organization/stores";
             String store = directory+"/"+json.readTree(created.body()).get("storeId").asString();
+            String ready = "companies/"+company+"/organization/readiness?day=2026-12-08";
+            var report = send(ready,null,null);
+            assertEquals(200,report.statusCode());
+            var storesByCode = json.readTree(report.body());
+            var a = storesByCode.get(0);
+            assertEquals("A",a.get("code").asString());
+            assertEquals(3,a.get("windows").asInt());
+            assertTrue(a.get("comparable").asInt()>0);
+            assertTrue(a.get("mapped").asBoolean());
+            assertTrue(a.get("inventory").asBoolean());
+            assertEquals(0,storesByCode.get(1).get("posted").asInt());
+            assertEquals(0,storesByCode.get(2).get("comparable").asInt());
+            assertFalse(report.body().matches("(?s).*(fen|amount|orders|login|event|password|notes|requestId|net|refund|demo).*"));
+            assertEquals("[]",send(ready+"&q=north&page=1",null,null).body());
+            assertEquals(400,send(ready+"&page=-1",null,null).statusCode());
+            assertEquals(400,send(ready.replace("2026","0000"),null,null).statusCode());
+            String north = ready+"&q=north";
+            var before = json.readTree(send(north,null,null).body()).get(0);
+            assertEquals(0,before.get("windows").asInt());
+            assertTrue(before.get("calendarRevision").isNull());
+            assertFalse(before.get("viewer").asBoolean());
             String calendar = store+"/calendar/2026-12-08";
             String calendarChange = calendar+"?requestId="+UUID.randomUUID();
             String start = store+"/statistics-start";
@@ -604,7 +625,7 @@ class SessionTest {
                 + json.readTree(created.body()).get("storeId").asString();
             try (var metric = db.prepareStatement("""
                 insert into tw.metric_version(tenant_id,store_id,source,starts_at,ends_at,definition,generation,result)
-                select tenant_id,store_id,'test-lunch','2026-12-08 10:00:05+08','2026-12-08 12:00+08',1,generation,
+                select tenant_id,store_id,'test-lunch','2026-12-08 10:00:05+08','2026-12-08 12:00+08',3,generation,
                        '{"net_fen":123456}'::jsonb from tw.input_clock where store_id=?
                 """)) {
                 metric.setObject(1,UUID.fromString(json.readTree(created.body()).get("storeId").asString()));
@@ -659,6 +680,13 @@ class SessionTest {
             assertEquals(200,pending.statusCode());
             assertTrue(pending.body().contains("test-lunch"));
             assertFalse(pending.body().contains("123456"));
+            var after = send(north,null,null);
+            assertFalse(after.body().contains("123456"));
+            var closed = json.readTree(after.body()).get(0);
+            assertEquals(2,closed.get("calendarRevision").asInt());
+            assertTrue(closed.get("closed").asBoolean());
+            assertEquals(1,closed.get("stale").asInt());
+            assertEquals(0,closed.get("comparable").asInt());
             assertEquals("[]",send(stale+"&page=1",null,null).body());
             assertEquals(400,send(stale+"&page=-1",null,null).statusCode());
             String sku = "companies/"+company+"/organization/skus/MEAL";
@@ -700,6 +728,7 @@ class SessionTest {
             assertEquals(403, send(path, data, csrf()).statusCode());
             assertEquals(403,send(calendar,null,null).statusCode());
             assertEquals(403,send(stale,null,null).statusCode());
+            assertEquals(403,send(ready,null,null).statusCode());
             assertEquals(403,send(calendarChange,shift,csrf()).statusCode());
             assertEquals(403,send(products,null,null).statusCode());
             assertEquals(403,send(createSku,meal,csrf()).statusCode());
