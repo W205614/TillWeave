@@ -6,7 +6,7 @@ import FollowUp from './FollowUp.vue'
 import DeclineHistory from './DeclineHistory.vue'
 import {
   conclusions, progress, lostAccess, money, windowLabel, stamp, status,
-  type Published, type Report, type Row, type WindowDirectory
+  type EvidenceTarget, type Published, type Report, type Row, type WindowDirectory
 } from './report'
 import InquiryCard from './InquiryCard.vue'
 import Investigation from './Investigation.vue'
@@ -19,6 +19,7 @@ const emit = defineEmits<{ expired: [] }>()
 const board = ref<InstanceType<typeof TaskBoard>>()
 const report = shallowRef<Report>()
 const selected = shallowRef<Row>()
+const evidence = shallowRef<EvidenceTarget>()
 const decline = shallowRef<Row>()
 const choices = shallowRef(scope.stores)
 const loading = ref(false)
@@ -258,13 +259,16 @@ onUnmounted(() => {
         <p v-if="!report.rows.length">当前没有可访问的门店</p>
       </article>
       <InquiryCard v-if="report.phase === 'ended' && (report.rows.length>1 || report.rows[0]?.difference===null)"
-                   :key="report.trace" :company="scope.company" :report="report" @expired="emit('expired')"/>
+                   :key="report.trace" :company="scope.company" :report="report"
+                   @locate="evidence=$event" @refresh="refresh()" @expired="emit('expired')"/>
       <DeclineHistory v-if="decline?.alert" :alert="decline.alert" :row="decline" :report="report"
                       :company="scope.company" @close="decline=undefined" @expired="emit('expired')"
                       @updated="(s,o)=>{updateStatus(decline!.alert!.id,s,o);board?.refresh()}" @refresh="decline=undefined; refresh()"/>
       <Investigation v-if="selected" :row="selected" :report="report" :company="scope.company"
-                     @handle="decline=selected; selected=undefined"
+                     @handle="decline=selected; selected=undefined" @locate="evidence=$event" @refresh="selected=undefined; refresh()"
                      @close="selected = undefined" @expired="emit('expired')"/>
+      <Investigation v-if="evidence" :row="evidence.row" :report="report" :company="scope.company"
+                     :target="evidence" @close="evidence=undefined" @expired="emit('expired')"/>
       <details>
         <summary>口径 v{{ report.definition }} · {{ stamp(report.refreshed) }} 刷新</summary>
         两期仅合计相同的可比门店。净销售额为支付成交额减成功退款额，均按成功时间记入。客单价为支付成交额除以去重支付订单数。

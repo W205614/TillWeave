@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError } from './api'
-import { clockLabel, clockSeconds, windowLabel, stamp, type Report, type Row } from './report'
+import Review from './Review.vue'
+import Trend from './Trend.vue'
+import { type EvidenceTarget, clockLabel, clockSeconds, windowLabel, stamp, type Report, type Row } from './report'
 
 type Segment = {start:number; end:number; state:string; change:string; current:string; baseline:string}
 type Fact = {label:string; value:string; observation:string|null; sku:string|null; segment:Segment|null}
@@ -12,7 +14,7 @@ type Card = {
 const { company, report, row, selection } = defineProps<{
   company:string; report:Report; row?:Row; selection?:{sku:string; from?:number; until?:number}
 }>()
-const emit = defineEmits<{expired:[]}>()
+const emit = defineEmits<{expired:[]; refresh:[]; locate:[target:EvidenceTarget]}>()
 const endpoint = `companies/${company}/inquiries`
 const questions:Record<string,string> = {
   explain:'解释这次变化', shortage:'全是缺货造成的吗？', before:'缺货前就开始掉了吗？',
@@ -74,6 +76,35 @@ const links = computed(() => {
     ['compare.0.net','compare.0.paid','compare.0.refund','coverage.0.eligible','coverage.0.focus','breakdown.0.selected'].includes(k) ||
     /^coverage\.0\.gap_|^transactions\.0\.(segment_|stock_gap|refund_day_)|^review\.0\./.test(k))
 })
+
+function location(key:string) {
+  if (row) return row
+  const [tool,position,field] = key.split('.')
+  if (Number(position)>0) return locations[Number(position)-1]
+  if (tool==='breakdown' && field.startsWith('store_')) return locations[Number(field.slice(6))-1]
+  if (tool==='coverage' && field.startsWith('gap_')) {
+    return locations.filter(item=>item.difference===null)[Number(field.slice(4))-1]
+  }
+}
+
+function destination(key:string):EvidenceTarget|undefined {
+  const row = location(key)
+  if (!row || row.difference===null) return
+  const [tool,,field] = key.split('.')
+  const {sku,segment} = facts.value[key]
+  if (tool==='review' || tool==='coverage') return
+  if (sku) return {row,kind:field==='stock_gap' ? 'inventory' : 'line',sku,range:segment ?? undefined}
+  if (field.startsWith('refund') || field==='returns' || field==='no_refunds') return {row,kind:'refund'}
+  return {row,kind:tool==='compare' || field==='pending' ? 'payment' : 'store'}
+}
+
+const proofRows = computed(() => {
+  const match = selected.value && location(selected.value)
+  return match ? [match] : locations
+})
+const target = computed(() => selected.value ? destination(selected.value) : undefined)
+const review = computed(() => selected.value.startsWith('review.') && !selected.value.endsWith('no_measure')
+  ? location(selected.value)?.alert : undefined)
 
 function display(key:string) {
   const {segment,value} = facts.value[key]
@@ -137,7 +168,10 @@ async function verify(key:string) {
     const checked = await request<Card>(path+'/answer',{signal})
     const evidence = await request<{facts:(Fact & {key:string})[]}>(path+'/evidence/'+tool+'?position='+position,{signal})
     const fact = evidence.facts.find(f => f.key === key.split('.')[2])
-    if (!fact || fact.observation !== checked.facts[key].observation || fact.value !== checked.facts[key].value) {
+    const original = card.value.facts[key]
+    const verified = checked.facts[key]
+    if (!fact || !verified || [original,verified].some(f=>f.observation!==fact.observation ||
+        f.sku!==fact.sku || f.label!==fact.label || f.value!==fact.value)) {
       throw new RequestError(409)
     }
     card.value = checked
@@ -170,7 +204,7 @@ onUnmounted(() => controller.abort())
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="busy" aria-live="polite">{{ pending ? '正在调查，最长等待 30 秒…' : '正在核对范围和版本…' }}</p>
-    <div v-else-if="card" class="answer" aria-live="polite">
+    <div v-if="card && !pending" class="answer" aria-live="polite">
       <strong>{{ questions[card.trace.question] }}</strong>
       <p v-if="!complete" class="notice">{{ incomplete[card.trace.status] ?? '本轮未完成分析。' }}</p>
       <template v-else>
@@ -186,19 +220,23 @@ onUnmounted(() => controller.abort())
       </template>
       <small>点击事实重新核对权限和版本 · {{ report.day }} 对比 {{ report.baselineDay }}</small>
       <div v-for="key in links" :key="key">
-        <button class="citation" :aria-expanded="selected===key" @click="verify(key)">
-          <span>{{ facts[key].label }}</span>
+        <button class="citation" :disabled="busy" :aria-expanded="selected===key" @click="verify(key)">
+          <span>{{ location(key)?.store.name ?? '合计' }} · {{ facts[key].label }}</span>
           <b>{{ display(key) }}</b>
         </button>
         <div v-if="selected === key" class="proof">
           已核验 · {{ report.source }} · 口径 v{{ report.definition }} · 北京时间
           {{ windowLabel(report) }}
-          <div v-for="item in locations" :key="item.store.id">
+          <div v-for="item in proofRows" :key="item.store.id">
             <b>{{ item.store.name }}</b>
-            <div>本期 {{ item.current ? stamp(item.current.published)+' · '+item.current.version : '未发布' }}</div>
-            <div>上周 {{ item.baseline ? stamp(item.baseline.published)+' · '+item.baseline.version : '未发布' }}</div>
+            <div>本期 {{ report.day }} · {{ item.current ? stamp(item.current.published)+' · '+item.current.version : '未发布' }}</div>
+            <div>上周 {{ report.baselineDay }} · {{ item.baseline ? stamp(item.baseline.published)+' · '+item.baseline.version : '未发布' }}</div>
           </div>
           <div v-if="facts[key].observation">观察版本 {{ facts[key].observation }}</div>
+          <Review v-if="review" :company="company" :alert="review.id" :version="review.version"
+                  :revision="review.revision" @expired="emit('expired')" @refresh="emit('refresh')"/>
+          <Trend v-else-if="!location(key) && ['compare.0.net','compare.0.totals'].includes(key)" :report="report"/>
+          <button v-else-if="target" @click="emit('locate',target)">查看对应明细</button>
         </div>
       </div>
       <small>调查编号 {{ card.id }} · 模型请求 {{ card.trace.requests }} 次</small>
