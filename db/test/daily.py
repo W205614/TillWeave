@@ -24,19 +24,24 @@ def configure():
         """, (TENANT,)).fetchone()
         db.execute("""
             INSERT INTO tw.account(login,password_hash)
-            VALUES ('daily_admin','disabled'),('daily_reader','disabled')
+            VALUES ('daily_admin','disabled'),('daily_reader','disabled'),('daily_results','disabled'),
+                   ('daily_selector','disabled'),('daily_peer','disabled')
         """)
         db.execute("""
-            INSERT INTO tw.member(tenant_id,account_id,role)
-            SELECT %s,account_id,CASE login WHEN 'daily_admin' THEN 'ADMIN' ELSE 'HQ' END
-            FROM tw.account WHERE login IN ('daily_admin','daily_reader')
+            INSERT INTO tw.member(tenant_id,account_id,role,can_select_windows)
+            SELECT %s,account_id,CASE WHEN login='daily_admin' THEN 'ADMIN'
+                                     WHEN login IN ('daily_reader','daily_results') THEN 'HQ'
+                                     ELSE 'DATA' END,
+                   login IN ('daily_selector','daily_peer')
+            FROM tw.account WHERE login IN ('daily_admin','daily_reader','daily_results','daily_selector','daily_peer')
         """, (TENANT,))
         db.execute("""
             INSERT INTO tw.store(tenant_id,region_id,code,name,statistics_start)
-            SELECT %s,%s,'D'||n,'分店'||n,'2026-12-01' FROM generate_series(1,12) n
+            SELECT %s,%s,'D'||n,'分店'||n,'2026-12-01' FROM generate_series(1,17) n
         """, (TENANT,region))
         db.execute("""
-            INSERT INTO tw.region_grant SELECT %s,account_id,%s FROM tw.account WHERE login='daily_reader'
+            INSERT INTO tw.region_grant SELECT %s,account_id,%s FROM tw.account
+            WHERE login IN ('daily_reader','daily_results','daily_selector','daily_peer')
         """, (TENANT,region))
         db.execute("""
             INSERT INTO tw.store_calendar(tenant_id,store_id,business_date,revision,region_id,shift_hours)
@@ -60,7 +65,7 @@ def configure():
             UPDATE tw.store SET region_id=%s WHERE tenant_id=%s AND code='D2'
         """, (new_region,TENANT))
         db.execute("""
-            INSERT INTO tw.region_grant SELECT %s,account_id,%s FROM tw.account WHERE login='daily_reader'
+            INSERT INTO tw.region_grant SELECT %s,account_id,%s FROM tw.account WHERE login IN ('daily_reader','daily_results')
         """, (TENANT,new_region))
         db.execute("""
             INSERT INTO tw.store_calendar(tenant_id,store_id,business_date,revision,region_id,shift_hours)
@@ -70,7 +75,7 @@ def configure():
         """, (TENANT,))
 
 
-def deliver(conn, store, start, end, key, paid, refund, *, day=DAY, source="cashier", copies=1, order=None):
+def deliver(conn, store, start, end, key, paid, refund, *, day=DAY, source="cashier", copies=1, order=None, revision=1):
     files = {}
     control = []
     instant = f"{day}T{start:02}:30:00+08:00"
@@ -82,23 +87,47 @@ def deliver(conn, store, start, end, key, paid, refund, *, day=DAY, source="cash
         control.append(dict(file=name,rows=copies if amount else 0,amount_fen=copies*amount))
     begins = f"{day}T{start:02}:00:00+08:00"
     ends = f"{day}T{end:02}:00:00+08:00"
-    manifest = dict(source=source,store=store,batch=f"{key}-{start}",revision=1,
+    manifest = dict(source=source,store=store,batch=f"{key}-{start}",revision=revision,
                     start=begins,end=ends,deadline=ends,files=control)
     receipt = receive(conn,TENANT,{store},json.dumps(manifest).encode(),files)
     post(conn,TENANT,{store},receipt.delivery_id)
     return Window(store,source,datetime.fromisoformat(begins),datetime.fromisoformat(ends))
 
 
+def recompute(conn, windows):
+    # Preserve a first decision and exercise actual publication after each change.
+    stores = ("D13","D14","D15","D16")
+    with psycopg.connect(user="tw_migrate") as db:
+        db.execute("""
+            INSERT INTO tw.window_selection(tenant_id,store_id,business_date,revision,source,source_version,
+                calendar_revision,definition,actor_id,request_id,reason)
+            SELECT tenant_id,store_id,'2026-12-08',1,'cashier',1,1,3,account_id,gen_random_uuid(),'首次核定'
+            FROM tw.store CROSS JOIN tw.account WHERE tenant_id=%s AND code=ANY(%s) AND login='daily_selector'
+        """, (TENANT,list(stores)))
+        db.execute("""
+            INSERT INTO tw.window_choice
+            SELECT tenant_id,store_id,business_date,revision,version_id,starts_at<>'2026-12-08 18:00+08'
+            FROM tw.window_selection JOIN tw.metric_version USING(tenant_id,store_id) WHERE tenant_id=%s
+        """, (TENANT,))
+    for shop in ("D13","D16"):
+        deliver(conn,shop,10,14,"later",400,0,day="2026-12-09")
+    deliver(conn,"D14",10,14,"lunch",99000,10000,revision=2)
+    extra = deliver(conn,"D15",19,20,"another",0,0)
+    changed = [w for w in windows if w.store in ("D13","D14","D15")]
+    publish(conn,TENANT,calculate(conn,TENANT,changed+[extra]))
+
+
 if __name__ == "__main__":
     configure()
     with psycopg.connect(autocommit=True) as conn:
         windows = []
-        for shop in ("D1","D2","D3","D4","D8"):
+        for shop in ("D1","D2","D3","D4","D8","D17","D13","D14","D15","D16"):
             windows.append(deliver(conn,shop,10,14,"lunch",100000,10000,copies=2 if shop=="D8" else 1))
             if shop!="D2":
                 windows.append(deliver(conn,shop,17,21,"dinner",80000,5000))
         windows.append(deliver(conn,"D1",10,14,"foreign",90000,0,source="other"))
-        windows.append(deliver(conn,"D3",18,20,"middle",0,0))
+        for shop in ("D3","D17","D13","D14","D15","D16"):
+            windows.append(deliver(conn,shop,18,20,"middle",0,0))
         deliver(conn,"D4",15,16,"break",500,0)
         deliver(conn,"D6",10,14,"closed",500,0)
         deliver(conn,"D9",10,14,"original",500,0,day="2026-12-07")
@@ -113,3 +142,4 @@ if __name__ == "__main__":
         windows.append(deliver(conn,"D12",17,21,"evening",80000,5000))
         windows.append(deliver(conn,"D12",17,19,"double-count",0,0))
         publish(conn,TENANT,calculate(conn,TENANT,windows))
+        recompute(conn,windows)

@@ -27,6 +27,13 @@ END $$;
 SELECT current_user = 'tw_api' AS api \gset
 \if :api
 DO $$ BEGIN
+    ASSERT row_security_active('tw.window_selection');
+    ASSERT row_security_active('tw.window_choice');
+    ASSERT NOT has_column_privilege('tw.window_selection','selected_at','INSERT');
+    ASSERT NOT has_table_privilege('tw.window_selection','UPDATE,DELETE');
+    ASSERT NOT has_table_privilege('tw.window_choice','UPDATE,DELETE');
+    ASSERT NOT EXISTS (SELECT FROM tw.window_choice);
+    ASSERT NOT EXISTS (SELECT FROM tw.window_selection);
     ASSERT NOT has_column_privilege('tw.daily_target','published_at','INSERT');
     ASSERT NOT has_table_privilege('tw.daily_target','UPDATE');
     ASSERT NOT has_table_privilege('tw.daily_target','DELETE');
