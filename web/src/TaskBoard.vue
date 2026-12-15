@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope, type Store } from './api'
-import { lostAccess, money, progress, windowLabel, type Alert, type Report } from './report'
+import { lostAccess, money, progress, stamp, windowLabel, type Alert, type Report } from './report'
 import DeclineHistory from './DeclineHistory.vue'
 
 type Task = Pick<Report,'day'|'baselineDay'|'source'|'start'|'end'> & {
   store:Store; alert:Alert; difference:string; today:boolean
+  deadline:string|null; overdue:boolean; needsAssignment:boolean
   firstComplete:string|null; nextDay:boolean; nextWeek:boolean
 }
 const { scope } = defineProps<{ scope:Scope }>()
@@ -96,6 +97,8 @@ onUnmounted(() => pending?.abort())
           <span><b>{{ task.store.name }} · {{ task.source }}</b>
             <small>{{ task.today?'今日 ':'' }}{{ task.day }} · {{ windowLabel(task) }}</small></span>
           <span>{{ task.alert.owner ?? '未分派' }} · {{ progress[task.alert.status] }}
+            <small v-if="task.needsAssignment">负责人已失权 · 待转派</small>
+            <small v-if="task.deadline && !task.firstComplete">{{ task.overdue?'已逾期 · ':'' }}截止 {{ stamp(task.deadline) }}</small>
             <small v-if="task.firstComplete">{{ task.nextDay?'D+1 观察 ':'' }}{{ task.nextWeek?'D+7 对照 ':'' }}首个完整时段 {{ task.firstComplete }}</small>
           </span>
           <b class="loss">{{ money(task.difference) }} ›</b>

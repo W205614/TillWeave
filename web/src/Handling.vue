@@ -7,6 +7,7 @@ import { conclusions, progress, stamp, type Alert } from './report'
 interface Entry {
   version:number; evidence:number; actor:string; owner:string; operation:string; status:string
   note:string; effectiveAt:string|null; recorded:string
+  deadline:string|null; priorOwner:string|null; priorDeadline:string|null
 }
 interface Timeline {
   actor:string; canAssign:boolean; canHandle:boolean; handlers:{id:string; login:string}[]
@@ -28,6 +29,9 @@ const operation = ref('')
 const note = ref('')
 const owner = ref('')
 const effective = ref('')
+const deadline = ref('')
+const deadlineAction = ref('KEEP')
+const assigning = computed(() => operation.value==='ASSIGN')
 const requestId = ref('')
 const error = ref('')
 const busy = ref(false)
@@ -52,6 +56,11 @@ function name(id:string) {
 }
 function begin(action:string) {
   note.value = owner.value = effective.value = error.value = ''
+  deadline.value = ''
+  deadlineAction.value = 'KEEP'
+  if (action==='ASSIGN' && latest.value && data.value?.handlers.some(h=>h.id===latest.value!.owner)) {
+    owner.value = latest.value.owner
+  }
   operation.value = action
   requestId.value = crypto.randomUUID()
   nextTick(() => form.value?.scrollIntoView({block:'center'}))
@@ -60,11 +69,12 @@ function fail(e:unknown) {
   if (abort.signal.aborted) return
   if (e instanceof RequestError && [401,403,404].includes(e.status)) {
     data.value = undefined
-    original.value = note.value = operation.value = effective.value = owner.value = ''
+    original.value = note.value = operation.value = effective.value = owner.value = deadline.value = ''
     emit('expired')
   }
   else error.value = e instanceof RequestError && e.status===400
-    ? '请检查必填项和生效时间。' : '未能确认结果，请重新读取处理历史。'
+    ? (assigning.value ? '请核对负责人和调整理由，指定的截止时间须晚于服务器当前时间。' : '请检查必填项和生效时间。')
+    : '未能确认结果，请重新读取处理历史。'
 }
 async function read(older=false) {
   error.value = ''
@@ -78,7 +88,7 @@ async function read(older=false) {
         const [current] = await request<{latestRevision:number;latestConclusion:string}[]>(
           `companies/${company}/declines/${alert.id}/evidence`, {signal:abort.signal})
         if (operation.value==='ASSIGN' ? !result.canAssign : !result.canHandle) {
-          original.value = note.value = operation.value = effective.value = owner.value = ''
+          original.value = note.value = operation.value = effective.value = owner.value = deadline.value = ''
         }
         currentEvidence.value = '最新证据 #'+current!.latestRevision+
           ' · '+conclusions[current!.latestConclusion]
@@ -97,6 +107,8 @@ async function save() {
   try {
     const body = JSON.stringify({request:requestId.value,evidence:alert.revision,version,
       operation:operation.value,owner:operation.value==='ASSIGN' ? owner.value : data.value.actor,
+      deadlineAction:deadlineAction.value,deadline:deadlineAction.value==='SET'
+        ? deadline.value+(deadline.value.length===16 ? ':00' : '')+'+08:00' : null,
       note:note.value, effectiveAt:measure.value ? effective.value+(effective.value.length===16 ? ':00' : '')+'+08:00' : null})
     const {token} = await request<{token:string}>('csrf',{signal:abort.signal})
     await request(path,{method:'POST',body,signal:abort.signal,
@@ -109,6 +121,8 @@ async function save() {
       conflict.value = '提交未生效。编辑时人工版本 #'+version+'、证据 #'+alert.revision+' · '+progress[state.value]
       original.value = [actions[operation.value], operation.value==='ASSIGN'
         ? data.value!.handlers.find(h=>h.id===owner.value)?.login : '本人',
+        assigning.value && (deadlineAction.value==='SET' ? '截止 '+deadline.value+' 北京时间' :
+          deadlineAction.value==='CLEAR' ? '取消期限' : '保留期限'),
         effective.value && effective.value+' 北京时间', note.value].filter(Boolean).join(' · ')
       data.value = undefined
       await read()
@@ -125,6 +139,9 @@ onUnmounted(() => abort.abort())
     <template v-if="data">
       <header><strong>人工进度 · {{ progress[state] }}</strong>
         <span>{{ latest ? '负责人 '+name(latest.owner) : '尚未分派' }}</span></header>
+      <p v-if="latest?.deadline">截止 {{ stamp(latest.deadline) }} 北京时间</p>
+      <p v-if="latest && data.canAssign && ['OPEN','CONFIRMED'].includes(state) &&
+               !data.handlers.some(h=>h.id===latest!.owner)">当前负责人已无处理权，请转派。</p>
       <div v-if="conflict" role="alert">{{ conflict }}。{{ currentEvidence }}。
         当前人工版本 #{{ latest?.version ?? 0 }} · {{ progress[state] }} ·
         {{ latest ? '负责人 '+name(latest.owner) : '尚未分派' }}。
@@ -139,14 +156,26 @@ onUnmounted(() => abort.abort())
         <form ref="form" v-if="operation" @submit.prevent="save">
           <strong>{{ actions[operation] }} · {{ store }}</strong>
           <div>{{ day }} · 证据 #{{ alert.revision }} · 人工版本 #{{ latest?.version ?? 0 }}</div>
-          <label v-if="operation==='ASSIGN'">负责人
-            <select v-model="owner" required><option value="">选择处理人</option>
-              <option v-for="h in data.handlers" :key="h.id" :value="h.id">{{ h.login }}</option>
-            </select>
-          </label>
+          <template v-if="assigning">
+            <label>负责人
+              <select v-model="owner" required><option value="">选择处理人</option>
+                <option v-for="h in data.handlers" :key="h.id" :value="h.id">{{ h.login }}</option>
+              </select>
+            </label>
+            <label>处理期限
+              <select v-model="deadlineAction">
+                <option value="KEEP">{{ latest?.deadline ? '沿用原期限' : '不设期限' }}</option>
+                <option value="SET">指定期限</option>
+                <option v-if="latest?.deadline" value="CLEAR">取消期限</option>
+              </select>
+            </label>
+            <label v-if="deadlineAction==='SET'">截止时间（北京时间，须晚于当前时间）
+              <input v-model="deadline" type="datetime-local" step="1" required>
+            </label>
+          </template>
           <div v-else>负责人 · 本人</div>
-          <label>{{ measure ? '处理措施' : operation==='DISMISS' ? '误报理由' : '核实备注（选填）' }}
-            <textarea v-model.trim="note" maxlength="500" :required="measure || operation==='DISMISS'"></textarea>
+          <label>{{ assigning && latest ? '转派或调整理由' : measure ? '处理措施' : operation==='DISMISS' ? '误报理由' : '核实备注（选填）' }}
+            <textarea v-model.trim="note" maxlength="500" :required="measure || operation==='DISMISS' || (assigning && !!latest)"></textarea>
           </label>
           <template v-if="measure">
             <label>生效时间（北京时间）
@@ -160,7 +189,7 @@ onUnmounted(() => abort.abort())
           </div>
         </form>
         <div v-else class="actions">
-          <button v-if="data.canAssign && ['OPEN','CONFIRMED'].includes(state)" @click="begin('ASSIGN')">分派负责人</button>
+          <button v-if="data.canAssign && ['OPEN','CONFIRMED'].includes(state)" @click="begin('ASSIGN')">{{ latest ? '转派或调整期限' : '分派负责人' }}</button>
           <template v-if="canTake">
             <button v-if="state==='OPEN'" @click="begin('CONFIRM')">确认异常</button>
             <button v-if="state==='CONFIRMED'" @click="begin('RESOLVE')">记录措施</button>
@@ -174,6 +203,11 @@ onUnmounted(() => abort.abort())
               @expired="emit('expired')" @refresh="emit('refresh')"/>
       <div v-for="entry in data.entries" :key="entry.version" class="event">
         <strong>#{{ entry.version }} {{ actions[entry.operation] }} · {{ name(entry.actor) }}</strong>
+        <div v-if="entry.operation==='ASSIGN'">
+          {{ entry.priorOwner ? name(entry.priorOwner) : '未分派' }} → {{ name(entry.owner) }}
+          <br>期限 {{ entry.priorDeadline ? stamp(entry.priorDeadline) : '未设' }} →
+          {{ entry.deadline ? stamp(entry.deadline) : '未设' }}（北京时间）
+        </div>
         <div>{{ entry.note }}</div>
         <div v-if="entry.effectiveAt">生效 {{ stamp(entry.effectiveAt) }} 北京时间</div>
         <small>负责人 {{ name(entry.owner) }} · 证据 #{{ entry.evidence }} · {{ stamp(entry.recorded) }}</small>
