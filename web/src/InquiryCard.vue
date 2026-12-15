@@ -22,6 +22,7 @@ const questions:Record<string,string> = {
   doubt:'肯定是退款造成的，对吗？', recovery:'采取措施后有变化吗？', coverage:'两期都完整吗？'
 }
 const incomplete:Record<string,string> = {
+  single_store_required:'请先选择一家门店核对该问题。',
   not_configured:'未配置模型，以下仅展示已核实指标。', cancelled:'已取消调查。', timeout:'调查超时，未完成分析。',
   gap:'两期暂不可比，已停止归因。', provider:'模型服务异常，未完成分析。',
   invalid_output:'回答未通过证据校验，已隐藏未核实内容。', unavailable:'调查服务暂不可用。'
@@ -60,6 +61,9 @@ const shortage = computed(() => {
   return {before, during:segments[index]}
 })
 const comparison = computed(() => {
+  if (card.value?.trace.question === 'refund') {
+    return '退款按成功日计入净销售。请分别核对两期退款日期和原支付日期。'
+  }
   if (card.value?.trace.question === 'without_refund') {
     return '扣除退款影响后，支付变化为 '+facts.value['compare.0.paid'].value+' 元。'
   }
@@ -74,7 +78,7 @@ const links = computed(() => {
   const chosen = card.value?.trace.refs ?? []
   return Object.keys(facts.value).filter(k => chosen.includes(k) ||
     ['compare.0.net','compare.0.paid','compare.0.refund','coverage.0.eligible','coverage.0.focus','breakdown.0.selected'].includes(k) ||
-    /^coverage\.0\.gap_|^transactions\.0\.(segment_|stock_gap|refund_day_)|^review\.0\./.test(k))
+    /^coverage\.0\.gap_|^transactions\.0\.(segment_|stock_gap|refund_day_|prior_refund_day_|no_refunds|prior_no_refunds)|^review\.0\./.test(k))
 })
 
 function location(key:string) {
@@ -94,6 +98,7 @@ function destination(key:string):EvidenceTarget|undefined {
   const {sku,segment} = facts.value[key]
   if (tool==='review' || tool==='coverage') return
   if (sku) return {row,kind:field==='stock_gap' ? 'inventory' : 'line',sku,range:segment ?? undefined}
+  if (field.startsWith('prior_')) return {row,kind:'refund',prior:true}
   if (field.startsWith('refund') || field==='returns' || field==='no_refunds') return {row,kind:'refund'}
   return {row,kind:tool==='compare' || field==='pending' ? 'payment' : 'store'}
 }
@@ -208,6 +213,7 @@ onUnmounted(() => controller.abort())
       <strong>{{ questions[card.trace.question] }}</strong>
       <p v-if="!complete" class="notice">{{ incomplete[card.trace.status] ?? '本轮未完成分析。' }}</p>
       <template v-else>
+        <template v-if="!['refund','recovery'].includes(card.trace.question)">
         <p v-if="shortage">
           <b>缺货前销量已下降。</b>{{ shortage.before.range }} 有货时已比上周少卖
           {{ shortage.before.change.slice(1) }} 份，{{ shortage.during.range }} 缺货期间销量变化
@@ -215,6 +221,7 @@ onUnmounted(() => controller.abort())
         </p>
         <p v-else-if="facts['transactions.0.stock_gap']">{{ facts['transactions.0.stock_gap'].value }}，无法据此确认缺货影响。</p>
         <p v-else-if="facts['transactions.0.segment_1']">仅凭库存和销量不能确定原因，请对照各时段的变化。</p>
+        </template>
         <p>{{ comparison }}</p>
         <p>下一步 · {{ checks[card.trace.check ?? 'none'] }}</p>
       </template>

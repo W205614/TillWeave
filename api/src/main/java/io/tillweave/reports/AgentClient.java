@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 class AgentClient {
     static final String MODEL = "gpt-5.4-mini-2026-03-17";
     record Exchange(String call, Tool tool, int position, Map<String,String> facts) {}
-    record Step(String question, int stores, List<Tool> required, Map<String,String> initial, List<Exchange> history) {}
+    record Step(String question, int stores, List<InquiryAnswers.Use> required, Map<String,String> initial, List<Exchange> history) {}
     enum Check { stock_log, refund_records, orders, observe, none }
     record Reply(String model, int inputTokens, int outputTokens, int cachedTokens, String call,
                  Tool tool, Integer position, Check check, List<String> refs) {}

@@ -35,6 +35,7 @@ export interface Row {
 }
 
 export interface EvidenceTarget {
+  prior?:boolean
   row: Row
   kind: 'line'|'inventory'|'refund'|'payment'|'store'
   sku?:string

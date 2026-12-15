@@ -61,6 +61,34 @@ test('补齐后两店同名商品与跨日退款的调查证据', async ({page})
   await page.getByRole('button',{name:/合计.*净销售变化/}).click()
   await expect(page.locator('.proof .trend')).toBeVisible()
 
+  for (const shop of ['A','B']) {
+    await page.getByRole('button',{name:shop+' 店',exact:true}).click()
+    const store = page.getByRole('dialog').first()
+    await store.getByRole('button',{name:'核对我的判断'}).click()
+    const response = page.waitForResponse(r => r.url().endsWith('/answer') && r.status()===200)
+    await store.getByRole('button',{name:'退款和原支付在同一天吗？'}).click()
+    const {trace} = await (await response).json()
+    expect(trace.status).toBe('complete')
+    expect(trace.tools[0]).toEqual({tool:'transactions',position:0})
+    await expect(store.locator('.answer')).not.toContainText('缺货影响')
+    if (shop==='A') {
+      await expect(store.locator('.answer')).toContainText('2026-12-08 退款，原支付 2026-12-07')
+      const prior = store.getByRole('button',{name:/上周全店退款成功日/})
+      await expect(prior).toContainText('2026-12-01 退款，原支付 2026-12-01')
+      await prior.click()
+      await store.getByRole('button',{name:'查看对应明细'}).click()
+      const drawer = page.getByRole('dialog').last()
+      await expect(drawer.getByRole('button',{name:'上周',exact:true})).toHaveAttribute('aria-pressed','true')
+      await drawer.getByRole('button',{name:'返回调查'}).click()
+    } else {
+      await expect(store.getByRole('button',{name:/本期全店成功退款/})).toContainText('0 笔')
+      await store.getByRole('button',{name:'继续追问'}).click()
+      await store.getByRole('button',{name:'缺货前就开始掉了吗？'}).click()
+      await expect(store.locator('.answer')).toContainText('回答未通过证据校验')
+    }
+    await store.getByRole('button',{name:'返回总览'}).click()
+  }
+
   await page.getByRole('button',{name:'选择已发布时段'}).click()
   await windows.getByRole('button',{name:/demo.*2026-12-08.*18:00–20:00/}).click()
   await expect(page.locator('.summary')).toContainText('北京时间 · demo')

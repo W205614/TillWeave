@@ -145,18 +145,8 @@ class InquiryEvidence {
     private void transactions(UUID company, Location row, InquiryFrames.Selection selection, Principal user,
                               HttpSession session, List<Fact> facts) {
         var result = investigation(company,row,selection,user,session);
-        db.sql("""
-            select (occurred_at at time zone 'Asia/Shanghai')::date refund_day,
-                   (sale_at at time zone 'Asia/Shanghai')::date sale_day,
-                   count(*),sum(amount_fen)
-            from tw.version_event where version_id=? and kind='refund' and in_window
-            group by 1,2 order by 1,2
-            """).param(row.current().version()).query(rs -> {
-                facts.add(new Fact("refund_day_"+(facts.size()+1),"全店全时段退款成功日与原支付日",
-                    rs.getString(1)+" 退款，原支付 "+Objects.toString(rs.getString(2),"待核")
-                    +"，"+rs.getLong(3)+" 笔，"+Overview.yuan(rs.getBigDecimal(4).toBigIntegerExact())+" 元"));
-            });
-        if (facts.isEmpty()) facts.add(new Fact("no_refunds","全店本期成功退款","0 笔"));
+        refunds(row.current().version(),"","本期",facts);
+        refunds(row.baseline().version(),"prior_","上周",facts);
         String product = result.selected()==null ? "" : result.selected()+" · ";
         if (result.gap()!=null) facts.add(new Fact("stock_gap",product+"库存证据缺口",result.gap(),
             null,result.selected(),null));
@@ -166,6 +156,22 @@ class InquiryEvidence {
                 "起点后 "+part.start()+"–"+part.end()+" 秒，"+part.state()+"，上周 "+part.baseline()
                 +" → 本期 "+part.current()+"，变化 "+part.change(),null,result.selected(),part));
         }
+    }
+
+    private void refunds(UUID version, String prefix, String period, List<Fact> facts) {
+        int start = facts.size();
+        db.sql("""
+            select (occurred_at at time zone 'Asia/Shanghai')::date refund_day,
+                   (sale_at at time zone 'Asia/Shanghai')::date sale_day,
+                   count(*),sum(amount_fen)
+            from tw.version_event where version_id=? and kind='refund' and in_window
+            group by 1,2 order by 1,2
+            """).param(version).query(rs -> {
+                facts.add(new Fact(prefix+"refund_day_"+(facts.size()-start+1),period+"全店退款成功日与原支付日",
+                    rs.getString(1)+" 退款，原支付 "+Objects.toString(rs.getString(2),"待核")
+                    +"，"+rs.getLong(3)+" 笔，"+Overview.yuan(rs.getBigDecimal(4).toBigIntegerExact())+" 元"));
+            });
+        if (facts.size()==start) facts.add(new Fact(prefix+"no_refunds",period+"全店成功退款","0 笔"));
     }
 
     private void review(UUID company, Location row, Principal user, HttpSession session, List<Fact> facts) {
