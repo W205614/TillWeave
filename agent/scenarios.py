@@ -1,5 +1,6 @@
 """Opt-in end-to-end model checks for scoped evidence, using only the isolated fixtures."""
 import os
+from datetime import datetime
 from uuid import uuid4
 
 from acceptance import MODEL, Session, wait_for_api
@@ -64,8 +65,12 @@ def main():
         manager.post(path, json=body)
     review = investigate(manager, "review", "recovery")
     assert "1600.00" in review["review.0.day"]["value"]
-    assert "1900.00" in review["review.0.week"]["value"]
-    assert all(review[key]["observation"] for key in ("review.0.day", "review.0.week"))
+    assert review["review.0.day"]["observation"]
+    week = review["review.0.week"]
+    if datetime.now().astimezone() >= datetime.fromisoformat("2026-12-15T20:00:00+08:00"):
+        assert "1900.00" in week["value"] and week["observation"]
+    else:
+        assert week["value"] == "2026-12-15 · 等待发布" and not week["observation"]
 
 
 if __name__ == "__main__":

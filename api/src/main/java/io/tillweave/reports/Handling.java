@@ -135,7 +135,7 @@ class Handling {
             left join lateral (
                 select starts_at from tw.metric_version m join tw.input_clock i using(tenant_id,store_id,generation)
                 where m.store_id=a.store_id and m.source=a.source and m.definition=a.definition
-                  and starts_at>a.starts_at and starts_at>=a.effective_at
+                  and starts_at>a.starts_at and starts_at>=a.effective_at and m.ends_at<=statement_timestamp()
                   and (starts_at at time zone 'Asia/Shanghai')::time=(a.starts_at at time zone 'Asia/Shanghai')::time
                   and ends_at-starts_at=a.ends_at-a.starts_at and m.result->'exclusions'='[]'::jsonb
                 order by starts_at limit 1
@@ -145,7 +145,7 @@ class Handling {
                                        (0,first_available.starts_at)) point(kind,starts_at)
             left join tw.latest_metric v on v.store_id=a.store_id and v.source=a.source
               and v.definition=a.definition and v.starts_at=point.starts_at
-              and v.ends_at=point.starts_at+(a.ends_at-a.starts_at)
+              and v.ends_at=point.starts_at+(a.ends_at-a.starts_at) and v.ends_at<=statement_timestamp()
             """).param(alert).query((org.springframework.jdbc.core.ResultSetExtractor<Review>) rs -> {
                 if (!rs.next()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
                 if (rs.getInt(1)!=version || rs.getInt(7)!=revision) throw conflict();

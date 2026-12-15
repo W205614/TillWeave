@@ -251,6 +251,43 @@ class SessionTest {
             assertTrue(observation.get("firstComplete").isNull());
             assertEquals(409,send(review.replace("version="+version,"version=2"),null,null).statusCode());
             assertEquals(409,send(review.replace("revision=1","revision=2"),null,null).statusCode());
+            // Simulate an early publication halfway through the D+1 observation in an isolated source.
+            var early = UUID.randomUUID();
+            try (var fixture = db.prepareStatement("""
+                with original as (select * from tw.latest_decline where alert_id=?),
+                sample as (
+                    insert into tw.decline(tenant_id,alert_id,store_id,source,starts_at,ends_at)
+                    select tenant_id,?,store_id,'early',statement_timestamp()-interval '25 hours',
+                           statement_timestamp()-interval '23 hours' from original returning *
+                ), evidence as (
+                    insert into tw.decline_evidence(tenant_id,alert_id,revision,current_id,baseline_id,effective_on,conclusion)
+                    select s.tenant_id,s.alert_id,1,o.current_id,o.baseline_id,o.effective_on,'active'
+                    from sample s cross join original o returning *
+                ), action as (
+                    insert into tw.handling(tenant_id,alert_id,version,evidence,actor_id,request_id,operation,status,
+                                            owner_id,note,effective_at)
+                    select tenant_id,alert_id,1,1,?,gen_random_uuid(),'RESOLVE','RESOLVED',?,'核实',
+                           statement_timestamp()-interval '22 hours' from evidence
+                )
+                insert into tw.metric_version(tenant_id,store_id,source,starts_at,ends_at,definition,generation,result)
+                select s.tenant_id,s.store_id,s.source,s.starts_at+offset_time,s.ends_at+offset_time,
+                       m.definition,m.generation,m.result
+                from sample s cross join original o join tw.metric_version m on m.version_id=o.current_id
+                cross join (values (interval '24 hours'),(interval '168 hours')) as offsets(offset_time)
+                """)) {
+                fixture.setObject(1,UUID.fromString(id));
+                fixture.setObject(2,early);
+                fixture.setObject(3,UUID.fromString(hqId));
+                fixture.setObject(4,UUID.fromString(hqId));
+                assertEquals(2,fixture.executeUpdate());
+            }
+            var unfinished = json.readTree(send(hq,root+"/declines/"+early+"/review?version=1&revision=1",null,null).body());
+            for (var key : java.util.List.of("nextDay","nextWeek")) {
+                assertEquals("waiting",unfinished.get(key).get("state").asString());
+                assertTrue(unfinished.get(key).get("net").isNull());
+                assertTrue(unfinished.get(key).get("version").isNull());
+            }
+            assertTrue(unfinished.get("firstComplete").isNull());
             var audits = seed.executeQuery("select count(*) from tw.audit where action='DECLINE_CONFIRM'");
             assertTrue(audits.next());
             assertEquals(1,audits.getInt(1));
