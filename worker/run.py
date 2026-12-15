@@ -4,18 +4,24 @@ import time
 
 import psycopg
 
-from worker.jobs import LeaseLost, claim, execute
+from worker import jobs, uploads
+from worker.jobs import LeaseLost
 from worker.publication import StaleInput
 
 
 def run(conn):
+    queues = (jobs, uploads)
     while True:
-        lease = claim(conn)
-        if not lease:
+        for queue in queues:
+            lease = queue.claim(conn)
+            if lease:
+                break
+        else:
             time.sleep(1)
             continue
+        queues = (uploads, jobs) if queue is jobs else (jobs, uploads)
         try:
-            execute(conn, lease)
+            queue.execute(conn, lease)
         except (StaleInput, LeaseLost) as error:
             logging.info("%s job=%s", type(error).__name__, lease.job)
         except (LookupError, PermissionError) as error:

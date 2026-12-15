@@ -54,7 +54,7 @@ if [ "$mode" = worker ]; then
         -v "$source_dir/../worker:/app/worker:ro" -v "$source_dir/../demo:/app/demo:ro" \
         -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
         "$image" worker.test_delivery worker.test_accounting worker.test_metrics \
-        worker.test_publication worker.test_jobs
+        worker.test_publication worker.test_jobs worker.test_uploads
 elif [ "$mode" = api ]; then
     docker run --rm --network "container:$db" \
         -e TW_TEST_CLUSTER=isolated -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
