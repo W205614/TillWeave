@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { post, request, RequestError, type Scope } from './api'
-import { interval, preview, type WindowFields } from './uploadPreview'
+import { interval, preview, type Gap, type WindowFields } from './uploadPreview'
 import { datasets, stamp } from './report'
+import PendingDeliveries from './PendingDeliveries.vue'
 import DeliveryReceipts from './DeliveryReceipts.vue'
 
 const { scope } = defineProps<{ scope: Scope }>()
@@ -35,6 +36,19 @@ const input = ref<HTMLInputElement>()
 const sending = ref(false)
 const reading = ref(false)
 const summary = ref<Awaited<ReturnType<typeof preview>>>()
+const board = ref<InstanceType<typeof PendingDeliveries>>()
+const target = ref<Gap>()
+let origin:HTMLElement
+const mismatch = computed(() => {
+  const item = target.value
+  const data = summary.value
+  if (!data || !item) return ''
+  if (data.window.source!==item.source || data.batch!==item.batch || data.revision!==item.revision) {
+    return '来源、批次或修订与待补清单不符，请选择原清单'
+  }
+  return Array.from(input.value!.files!).some(file=>item.missing.includes(file.name))
+    ? '' : '请至少选择一份待补分片'
+})
 const copyNote = ref<{id:string; text:string}>()
 const loading = ref(false)
 const message = ref('')
@@ -69,7 +83,7 @@ function failed(e: unknown) {
   error.value = '暂时无法确认任务状态，请刷新记录后再试'
 }
 
-async function refresh(next=page.value) {
+async function refresh(next=page.value,updateBoard=true) {
   if (!selected.value || !mounted) return
   clearTimeout(timer)
   pending?.abort()
@@ -84,7 +98,7 @@ async function refresh(next=page.value) {
     more.value = data.more
     if (data.jobs.some(j => j.state==='queued' || j.state==='running')) {
       timer = window.setTimeout(() => refresh(),2000)
-    }
+    } else if (updateBoard) board.value?.refresh()
   } catch (e) {
     if (!controller.signal.aborted) failed(e)
   } finally {
@@ -123,17 +137,32 @@ async function copy(id:string, result:Outcome) {
   }
 }
 
+function supplement(item:Gap,button:HTMLElement) {
+  origin = button
+  target.value = item
+  selected.value = item.store
+  switchStore()
+  input.value?.focus()
+}
+
+async function cancel() {
+  target.value = undefined
+  switchStore()
+  await nextTick()
+  origin.focus()
+}
+
 function switchStore() {
   summary.value = copyNote.value = undefined
   jobs.value = []
   message.value = error.value = ''
   if (input.value) input.value.value = ''
-  refresh(0)
+  refresh(0,false)
 }
 
 async function send() {
   const files = input.value?.files
-  if (!files?.length || !store.value || summary.value?.window.store!==store.value.code || sending.value) return
+  if (!files?.length || !store.value || summary.value?.window.store!==store.value.code || mismatch.value || sending.value) return
   error.value = message.value = ''
   const form = new FormData()
   for (const file of files) form.append('files',file)
@@ -143,7 +172,7 @@ async function send() {
     if (!mounted) return
     message.value = (ticket.duplicate ? '内容重复，已复用任务 ' : '已受理，请查看处理结果 ')+ticket.id
     if (input.value) input.value.value = ''
-    summary.value = undefined
+    summary.value = target.value = undefined
     await refresh(0)
   } catch (e) {
     if (mounted) failed(e)
@@ -152,7 +181,7 @@ async function send() {
   }
 }
 
-onMounted(() => refresh())
+onMounted(() => refresh(0,false))
 onUnmounted(() => {
   mounted = false
   clearTimeout(timer)
@@ -165,13 +194,20 @@ onUnmounted(() => {
     <h2>数据导入</h2>
     <p v-if="!store">暂无授权门店</p>
     <template v-else>
+      <PendingDeliveries ref="board" :scope="scope" :path="path" :disabled="sending || reading || !!target"
+                         @supplement="supplement" @expired="emit('expired')"/>
       <form class="panel import" @submit.prevent="send">
         <label>导入门店
-          <select v-model="selected" :disabled="sending || reading" @change="switchStore">
+          <select v-model="selected" :disabled="sending || reading || !!target" @change="switchStore">
             <option v-for="s in scope.stores" :key="s.id" :value="s.id">{{ s.name }} · {{ s.code }}</option>
           </select>
         </label>
-        <details>
+        <div class="target" v-if="target">
+          <b>补传 {{ target.source }} · {{ target.batch }} · 修订 {{ target.revision }}</b>
+          <div>沿用原清单，缺少 {{ target.missing.join('、') }}</div>
+          <button type="button" :disabled="sending || reading" @click="cancel">取消补传并返回</button>
+        </div>
+        <details v-else>
           <summary>下载空白模板与填写说明</summary>
           <p>时段结束后再导出终稿。修改批次号、来源、修订号和北京时间窗口。文件名须与清单一致，填写行数及金额合计（分）。零笔也要提交仅含表头的文件。未接入的库存请从清单移除。</p>
           <a v-for="(content,name) in templates" :key="name" :download="name"
@@ -186,6 +222,7 @@ onUnmounted(() => {
           <b>{{ summary.window.store }} · {{ summary.window.source }}</b>
           <div>{{ interval(summary.window) }}（北京时间）</div>
           <p role="alert" v-if="summary.window.store!==store.code">清单门店与选择不符，请重新选择。</p>
+          <p v-else-if="mismatch" role="alert">{{ mismatch }}</p>
           <div v-for="part in summary.parts" :key="part.name" class="part">
             <b>{{ part.name }}</b>
             <span :class="{gap:part.actual!==part.control}">文件 {{ part.actual }}</span>
@@ -193,7 +230,7 @@ onUnmounted(() => {
           </div>
           <small>仅核对本次选择，金额未入账。请使用源端独立控制数，提交后以服务端质检为准。</small>
         </div>
-        <button :disabled="sending || summary?.window.store!==store.code">{{ sending ? '上传中…' : '提交导入' }}</button>
+        <button :disabled="sending || !!mismatch || summary?.window.store!==store.code">{{ sending ? '上传中…' : '提交导入' }}</button>
       </form>
       <p role="alert" v-if="error">{{ error }}</p>
       <p role="status" v-if="message">{{ message }}</p>
@@ -245,6 +282,7 @@ onUnmounted(() => {
 .import label { margin-top:0 }
 .import input,select { font:inherit; width:100%; margin:8px 0; padding:10px; border-radius:8px; border:1px solid #ccd1dc }
 .import input { padding:14px; background:#f6f7ff; border:1px dashed #8684ca }
+.target { overflow-wrap:anywhere; margin-bottom:12px }
 .import button { margin-top:16px; max-width:260px; display:block }
 .import details { margin:8px 0 16px }
 .import a { display:inline-block; padding:10px 14px 10px 0; color:#403dcc }

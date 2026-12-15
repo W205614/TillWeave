@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.Principal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
@@ -107,6 +108,46 @@ class Uploads {
 
     private static ResponseStatusException invalid() {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+
+    record Gap(UUID delivery, UUID store, String source, String batch, int revision, String start,
+               String end, Instant deadline, boolean overdue, JsonNode missing, UUID job) {}
+    record Pending(List<TenantAccess.Store> authorized, List<Gap> tasks, boolean more) {}
+
+    @GetMapping("/pending")
+    @Transactional
+    Pending pending(@PathVariable UUID company, Principal user, HttpSession session,
+                    @RequestParam(required=false) UUID store, @RequestParam(required=false) LocalDate day,
+                    @RequestParam(defaultValue="") String source, @RequestParam(defaultValue="") String batch,
+                    @RequestParam(defaultValue="") String status, @RequestParam(defaultValue="0") int page) {
+        var actor = authorize(company,user,session);
+        if (page<0 || !source.matches("[A-Za-z0-9_-]{0,80}") || !batch.matches("[A-Za-z0-9_-]{0,80}")
+                || !List.of("","open","overdue").contains(status)
+                || day!=null && (day.getYear()<1 || day.getYear()>9999)) throw invalid();
+        var allowed = access.stores(actor);
+        var ids = allowed.stream().map(TenantAccess.Store::id)
+            .filter(id -> store==null || store.equals(id)).toList();
+        if (ids.isEmpty()) {
+            if (store!=null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            return new Pending(allowed,List.of(),false);
+        }
+        var tasks = db.sql("""
+            select d.delivery_id,d.store_id,d.source,d.batch,d.revision,d.starts_at,d.ends_at,
+                   d.deadline,d.deadline<statement_timestamp(),d.missing,
+                   (select u.upload_id from tw.upload u where u.tenant_id=d.tenant_id and u.store_id=d.store_id
+                     and u.state='waiting' and u.result->>'delivery'=d.delivery_id::text
+                     order by u.created_at desc,u.upload_id desc limit 1)
+            from tw.pending_deliveries d
+            where d.store_id in (:ids) and (:day='' or left(d.starts_at,10)=:day)
+              and (:source='' or d.source=:source) and (:batch='' or d.batch=:batch)
+              and (:status='' or (:status='overdue')=(d.deadline<statement_timestamp()))
+            order by d.deadline,d.delivery_id limit 21 offset :skip
+            """).param("ids",ids).param("day",day==null ? "" : day.toString())
+            .param("source",source).param("batch",batch).param("status",status).param("skip",20L*page)
+            .query((rs,i) -> new Gap(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getString(3),
+                rs.getString(4),rs.getInt(5),rs.getString(6),rs.getString(7),rs.getTimestamp(8).toInstant(),
+                rs.getBoolean(9),json.readTree(rs.getString(10)),rs.getObject(11,UUID.class))).list();
+        return new Pending(allowed,tasks.stream().limit(20).toList(),tasks.size()>20);
     }
 
     record Snapshot(UUID id, Instant created, String state, JsonNode result) {}

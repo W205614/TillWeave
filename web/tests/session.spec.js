@@ -331,6 +331,34 @@ test('审计员按事件编号查证且不读取业务备注', async ({page}) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
+async function pendingBatch(ops,manifest) {
+  const board = ops.getByRole('region',{name:'待补数'})
+  await expect(board).toContainText('B-2026-12-08')
+  await expect(board).toContainText('payment-2.csv')
+  await expect(board).toContainText('line-2.csv')
+  await expect(board).not.toContainText('数据集回执')
+  await board.getByLabel('营业日期').fill('2026-12-08')
+  await board.getByLabel('来源').fill('other')
+  await board.getByRole('button',{name:'筛选待补数'}).click()
+  await expect(board).toContainText('没有待补批次')
+  await board.getByLabel('来源').fill('demo')
+  await board.getByRole('button',{name:'筛选待补数'}).click()
+  const pick = board.getByRole('button',{name:'去补传'})
+  await pick.click()
+  const wrong = JSON.parse(await readFile(manifest,'utf8'))
+  wrong.revision++
+  const input = ops.getByLabel('选择清单和分片')
+  await input.setInputFiles([{name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(wrong))}])
+  await expect(ops.getByRole('alert')).toContainText('修订与待补清单不符')
+  await expect(ops.getByRole('button',{name:'提交导入'})).toBeDisabled()
+  await input.setInputFiles(manifest)
+  await expect(ops.getByRole('alert')).toContainText('至少选择一份待补分片')
+  await ops.getByRole('button',{name:'取消补传并返回'}).click()
+  await expect(pick).toBeFocused()
+  await expect(board.getByLabel('来源')).toHaveValue('demo')
+  return board
+}
+
 async function verifyReceipts(ops,page) {
   const original = ops.locator('article').nth(1)
   const base = '/api/companies/a0000000-0000-0000-0000-000000000001/uploads'
@@ -510,6 +538,7 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await ops.getByRole('button', { name:'登录' }).click()
   await ops.getByRole('button', { name:'甲企业' }).click()
   await expect(ops.getByText('窗口重算')).toHaveCount(0)
+  const board = await pendingBatch(ops,manifest)
   await ops.getByText('下载空白模板与填写说明').click()
   const template = ops.waitForEvent('download')
   await ops.getByText('manifest.json',{exact:true}).click()
@@ -520,7 +549,10 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
     if (inspect) await inspect(ops.getByRole('region',{name:'提交前核对'}))
     const sent = ops.waitForResponse(r => r.url().includes('/uploads/') && r.request().method()==='POST')
     await ops.getByRole('button',{name:'提交导入'}).click()
-    expect((await sent).status()).toBe(202)
+    const response = await sent
+    expect(response.status()).toBe(202)
+    // A supplement shares its batch and revision with the previous, still incomplete receipt.
+    await expect(ops.locator('article').first()).toContainText((await response.json()).id)
   }
   const last = ops.locator('article').first()
   const future = (await readFile(manifest,'utf8')).replaceAll('2026-12-08','2099-12-08')
@@ -547,11 +579,17 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await expect.poll(() => ops.evaluate(() => navigator.clipboard.readText())).toBe(
     '门店 B · 来源 demo · 2026-12-08 18:00:00–20:00:00（北京时间）')
   await ops.context().clearPermissions()
+  await board.getByText('数据集回执与补传进度').click()
+  await expect(board).toContainText('最新状态 · 未入账')
+  await board.getByRole('button',{name:'去补传'}).click()
+  await expect(ops.getByLabel('导入门店')).toBeDisabled()
   await submit([manifest,join(root,'payment-2.csv'),join(root,'line-2.csv')])
   await expect(last).toContainText('发布完成',{timeout:12000})
   await submit([manifest,join(root,'line-2.csv'),join(root,'payment-2.csv')])
   await expect(ops.getByRole('status')).toContainText('内容重复')
   await expect(ops.locator('article')).toHaveCount(4)
+  await expect(board).toContainText('没有待补批次')
+  await expect(board.getByLabel('来源')).toHaveValue('demo')
   await verifyReceipts(ops,page)
   expect(await ops.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await ops.screenshot({path:'test-results/uploads-390.png',fullPage:true})

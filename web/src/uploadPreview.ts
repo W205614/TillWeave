@@ -1,5 +1,9 @@
 export interface WindowFields { store:string; source:string; start:string; end:string }
 
+export type Gap = WindowFields & {
+  delivery:string; batch:string; revision:number; deadline:string; overdue:boolean; missing:string[]; job:string|null
+}
+
 export function interval({start,end}: WindowFields) {
   const next = start.slice(0,10) === end.slice(0,10) ? '' : '次日 '
   return start.slice(0,19).replace('T',' ')+'–'+next+end.slice(11,19)
@@ -48,5 +52,5 @@ export async function preview(files:File[]) {
     parts.push({name:String(file),control:rows+' 行'+amount,
       actual:selected ? await fileSummary(selected) : '未选择'})
   }
-  return {window:data as WindowFields,parts}
+  return {window:data as WindowFields,batch:data.batch,revision:data.revision,parts}
 }
