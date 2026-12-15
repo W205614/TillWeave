@@ -171,7 +171,7 @@ class Handling {
                 request.operation().name(),status,request.owner(),request.note())
             .param(10,request.effectiveAt()==null ? null : request.effectiveAt().atOffset(java.time.ZoneOffset.UTC),
                 java.sql.Types.TIMESTAMP_WITH_TIMEZONE).update();
-        access.audit(actor.id(),"DECLINE_"+request.operation(),alert);
+        access.audit(actor.id(),"DECLINE_"+request.operation(),alert,request.request());
         return new Receipt(version,status);
     }
 }

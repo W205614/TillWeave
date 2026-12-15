@@ -23,6 +23,11 @@ INSERT INTO tw.store_grant
 SELECT tenant_id,account_id,store_id FROM tw.store JOIN tw.member USING(tenant_id) JOIN tw.account USING(account_id)
 WHERE code='A' AND login IN ('captain','dispatcher');
 
+INSERT INTO tw.account(login,password_hash) VALUES ('auditor',public.crypt(:'test_password',public.gen_salt('bf',10)));
+INSERT INTO tw.member(tenant_id,account_id,role)
+SELECT tenant_id,account_id,'AUDITOR' FROM tw.tenant CROSS JOIN tw.account
+WHERE name='甲企业' AND login='auditor';
+
 UPDATE tw.store SET name='=1+2' WHERE code='C';
 INSERT INTO tw.account(login,password_hash) VALUES ('exporter',public.crypt(:'test_password',public.gen_salt('bf',10)));
 INSERT INTO tw.member(tenant_id,account_id,role,can_export)

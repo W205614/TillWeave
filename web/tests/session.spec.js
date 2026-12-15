@@ -233,6 +233,21 @@ test('补齐后源端更正撤销告警且保留店长记录', async ({page}) =>
   expect(status).toBe(409)
 })
 
+test('审计员按事件编号查证且不读取业务备注', async ({page}) => {
+  await page.setViewportSize({width:390,height:844})
+  await enter(page,'auditor')
+  await page.getByRole('combobox',{name:'操作类型'}).selectOption('DECLINE_RESOLVE')
+  await page.getByRole('button',{name:'查询记录'}).click()
+  await expect(page.locator('article')).toHaveCount(1)
+  await page.getByText('查看编号').click()
+  const eventId = (await page.getByText(/^审计 /).innerText()).split(' ')[1]
+  await page.getByLabel('追踪编号').fill(eventId)
+  await page.getByRole('button',{name:'查询记录'}).click()
+  await expect(page.locator('article')).toContainText('记录措施')
+  await expect(page.getByText('晚高峰前核对招牌饭备货')).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
 test('真实补传期间旧总览导出保持原版本', async ({ page, browser }, info) => {
   test.setTimeout(60000)
   const files = info.outputPath('fixture')

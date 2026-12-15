@@ -69,6 +69,48 @@ class SessionTest {
     }
 
     @Test
+    void auditIsSeparateAndTenantScoped() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String company = "a0000000-0000-0000-0000-000000000001";
+        String tenant = "companies/"+company;
+        var json = new JsonMapper();
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var add = db.prepareStatement("insert into tw.account(login,password_hash) values ('observer',?)");
+             var seed = db.createStatement()) {
+            add.setString(1,encoder.encode(password));
+            add.executeUpdate();
+            seed.executeUpdate("""
+                insert into tw.member(tenant_id,account_id,role)
+                select tenant_id,account_id,'AUDITOR' from tw.tenant cross join tw.account
+                where login='observer' and name='甲企业'
+                """);
+            seed.executeUpdate("""
+                insert into tw.audit(tenant_id,actor_id,action,target,request_id,happened_at)
+                select tenant_id,account_id,'EXAMPLE',tenant_id,gen_random_uuid(),'2026-12-08T13:00:00Z'
+                from tw.tenant cross join tw.account cross join generate_series(1,22)
+                where login='observer' and name in ('甲企业','乙企业')
+                """);
+            assertEquals(204,send("login","username=observer&password="+password,csrf()).statusCode());
+            assertEquals(200,send("session/companies/"+company,"",csrf()).statusCode());
+            assertEquals(403,send(tenant+"/overview",null,null).statusCode());
+            assertEquals(403,send(tenant+"/uploads?store="+UUID.randomUUID(),null,null).statusCode());
+            String path = tenant+"/audit?action=EXAMPLE";
+            var page = json.readTree(send(path,null,null).body());
+            assertEquals(21,page.size());
+            var last = page.get(19);
+            assertEquals(company,last.get("target").asString());
+            var more = json.readTree(send(path+"&before="+last.get("time").asString()
+                +"&cursor="+last.get("id").asString(),null,null).body());
+            assertEquals(2,more.size());
+            assertEquals(page.get(20),more.get(0));
+            assertEquals(1,json.readTree(send(path+"&trace="+last.get("request").asString(),null,null).body()).size());
+            assertTrue(json.readTree(send(path+"&target=b0000000-0000-0000-0000-000000000002",null,null).body()).isEmpty());
+            assertTrue(json.readTree(send(path+"&end=2026-12-08T13:00:00Z",null,null).body()).isEmpty());
+            assertEquals(400,send(path+"&cursor="+UUID.randomUUID(),null,null).statusCode());
+        }
+    }
+
+    @Test
     void manualHandling() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
         String company = "a0000000-0000-0000-0000-000000000001";
@@ -99,6 +141,7 @@ class SessionTest {
             var report = json.readTree(send(root+"/overview",null,null).body());
             var alert = report.get("rows").get(0).get("alert");
             String path = root+"/declines/"+alert.get("id").asString()+"/handling";
+            assertEquals(403,send(root+"/audit",null,null).statusCode());
             var timeline = json.readTree(send(path,null,null).body());
             String actor = timeline.get("actor").asString();
             assertTrue(timeline.get("canHandle").asBoolean());
