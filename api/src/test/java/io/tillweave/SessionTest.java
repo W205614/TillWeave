@@ -253,6 +253,48 @@ class SessionTest {
         }
     }
 
+    private void pendingPages(java.sql.Statement seed, String store) throws Exception {
+        // Reuse a store UUID in another tenant. The original B delivery must stay invisible.
+        var tenant = UUID.randomUUID();
+        seed.executeUpdate("""
+            insert into tw.tenant values ('%1$s','交付测试');
+            insert into tw.region(tenant_id,code,name) values ('%1$s','S','S');
+            insert into tw.store(tenant_id,store_id,region_id,code,name)
+                select tenant_id,'%2$s',region_id,'P','P' from tw.region where tenant_id='%1$s';
+            insert into tw.store(tenant_id,region_id,code,name)
+                select tenant_id,region_id,'Q','Q' from tw.region where tenant_id='%1$s';
+            insert into tw.member(tenant_id,account_id,role,can_import)
+                select '%1$s',account_id,'DATA',true from tw.account where login='upload';
+            insert into tw.store_grant select '%1$s',account_id,'%2$s' from tw.account where login='upload';
+            insert into tw.delivery(tenant_id,store_id,source,batch,revision,digest,manifest)
+                select tenant_id,store_id,'late','part-'||n,r,'test',
+                    jsonb_build_object('start','2026-11-30T18:00:00+08:00','end','2026-11-30T20:00:00+08:00',
+                        'deadline',case r when 1 then '2026-11-30T20:15:00+08:00' else '2099-11-30T20:15:00+08:00' end,
+                        'files','[{"file":"payment-1.csv"}]'::jsonb)
+                from tw.store cross join generate_series(1,21) n cross join generate_series(1,2) r
+                where tenant_id='%1$s'
+            """.formatted(tenant,store));
+        assertEquals(200,send("session/companies/"+tenant,"",csrf()).statusCode());
+        String path = "companies/"+tenant+"/uploads/pending";
+        var json = new JsonMapper();
+        var first = json.readTree(send(path,null,null).body());
+        assertTrue(first.get("more").asBoolean());
+        var names = new java.util.HashSet<String>();
+        for (var task : first.get("tasks")) {
+            assertEquals(store,task.get("store").asString());
+            assertEquals(2,task.get("revision").asInt());
+            assertTrue(names.add(task.get("batch").asString()));
+        }
+        assertEquals(20,names.size());
+        assertEquals(first,json.readTree(send(path+"?store="+store+"&source=late&status=open",null,null).body()));
+        var second = json.readTree(send(path+"?page=1",null,null).body());
+        assertFalse(second.get("more").asBoolean());
+        assertEquals(1,second.get("tasks").size());
+        assertTrue(names.add(second.get("tasks").get(0).get("batch").asString()));
+        assertEquals(1,json.readTree(send(path+"?batch=part-13",null,null).body()).get("tasks").size());
+        assertEquals(0,json.readTree(send(path+"?status=overdue",null,null).body()).get("tasks").size());
+    }
+
     @Test
     void uploadWithinCurrentGrant() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
@@ -283,6 +325,22 @@ class SessionTest {
             String base = "companies/"+company+"/uploads";
             String path = base+"/"+store;
             String list = base+"?store="+store;
+            String pending = base+"/pending";
+            var response = send(pending,null,null);
+            assertEquals(200,response.statusCode());
+            var tasks = json.readTree(response.body()).get("tasks");
+            assertEquals(1,tasks.size());
+            var gap = tasks.get(0);
+            assertEquals("B-2026-12-08",gap.get("batch").asString());
+            assertEquals(store,gap.get("store").asString());
+            assertEquals(2,gap.get("missing").size());
+            assertTrue(gap.get("job").isNull());
+            assertFalse(response.body().contains("amount"));
+            assertEquals(404,send(pending+"?store="+UUID.randomUUID(),null,null).statusCode());
+            assertEquals(400,send(pending+"?page=-1",null,null).statusCode());
+            assertEquals(400,send(pending+"?source=*",null,null).statusCode());
+            assertEquals(400,send(pending+"?status=all",null,null).statusCode());
+            assertEquals(0,json.readTree(send(pending+"?day=2026-12-09",null,null).body()).get("tasks").size());
             assertEquals(404,upload(base+"/"+UUID.randomUUID(),"manifest.json").statusCode());
             assertEquals(400,upload(path,"invalid.csv").statusCode());
             var accepted = upload(path,"manifest.json");
@@ -303,6 +361,8 @@ class SessionTest {
             assertEquals(403,upload(path,"manifest.json").statusCode());
             assertEquals(403,send(list,null,null).statusCode());
             assertEquals(403,send(receipt+store,null,null).statusCode());
+            assertEquals(403,send(pending,null,null).statusCode());
+            pendingPages(seed,store);
         }
     }
 
