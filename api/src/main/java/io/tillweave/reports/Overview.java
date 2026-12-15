@@ -45,7 +45,7 @@ class Overview {
 
     record Period(UUID version, Instant published, List<String> exclusions, int received,
                   int expected, Amounts amounts, List<String> cumulative) {}
-    record Alert(UUID id, int revision, String conclusion, String status, String owner) {}
+    record Alert(UUID id, int revision, String conclusion, String status, String owner, int version) {}
     record Row(Store store, Period current, Period baseline, String difference, Alert alert) {}
     record Report(UUID trace, Instant refreshed, int definition, String currency, String zone,
                   LocalDate day, LocalDate baselineDay, String source, LocalTime start, LocalTime end,
@@ -83,12 +83,11 @@ class Overview {
         return new BigDecimal(value).movePointRight(2).toBigIntegerExact();
     }
 
-    private static Amounts total(List<Period> periods) {
+    static Amounts total(List<Amounts> amounts) {
         var paid = BigInteger.ZERO;
         var refund = BigInteger.ZERO;
         long orders = 0;
-        for (var period : periods) {
-            var amount = period.amounts();
+        for (var amount : amounts) {
             paid = paid.add(fen(amount.paid()));
             refund = refund.add(fen(amount.refund()));
             orders += amount.orders();
@@ -151,11 +150,11 @@ class Overview {
                        result - '{pending,products,deliveries}'::text[], d.alert_id,d.revision,d.conclusion,
                        coalesce(h.status,'OPEN'),
                        case when h.owner_id is not null then
-                           (select login from tw.participants(d.alert_id) where id=h.owner_id) end
+                           (select login from tw.participants(d.alert_id) where id=h.owner_id) end,coalesce(h.version,0)
                 from tw.latest_metric m
                 left join tw.latest_decline d using(tenant_id,store_id,source,starts_at,ends_at)
                 left join lateral (
-                    select status,owner_id from tw.handling where alert_id=d.alert_id order by version desc limit 1
+                    select status,owner_id,version from tw.handling where alert_id=d.alert_id order by version desc limit 1
                 ) h on true
                 where store_id in (:ids) and source=:source and definition=:definition
                   and ((starts_at=:start and ends_at=:end) or (starts_at=:prior and ends_at=:priorEnd))
@@ -168,7 +167,7 @@ class Overview {
                     var map = rs.getBoolean(2) ? current : baseline;
                     if (rs.getBoolean(2) && rs.getObject(7) != null) {
                         alerts.put(rs.getObject(1,UUID.class),new Alert(rs.getObject(7,UUID.class),
-                            rs.getInt(8),rs.getString(9),rs.getString(10),rs.getString(11)));
+                            rs.getInt(8),rs.getString(9),rs.getString(10),rs.getString(11),rs.getInt(12)));
                     }
                     map.put(rs.getObject(1,UUID.class),period(rs.getObject(3,UUID.class),
                         rs.getTimestamp(4).toInstant(),rs.getBoolean(5),rs.getString(6)));
@@ -187,8 +186,8 @@ class Overview {
         var matched = rows.stream().filter(r -> r.difference()!=null).toList();
         var now = matched.stream().map(Row::current).toList();
         var then = matched.stream().map(Row::baseline).toList();
-        var a = now.isEmpty() ? null : total(now);
-        var b = then.isEmpty() ? null : total(then);
+        var a = now.isEmpty() ? null : total(now.stream().map(Period::amounts).toList());
+        var b = then.isEmpty() ? null : total(then.stream().map(Period::amounts).toList());
         var change = a == null ? null : fen(a.net()).subtract(fen(b.net()));
         var percent = b == null || fen(b.net()).signum()<=0 ? null :
             new BigDecimal(change).movePointRight(2).divide(new BigDecimal(fen(b.net())),2,RoundingMode.HALF_UP);

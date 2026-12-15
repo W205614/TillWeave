@@ -57,7 +57,9 @@ class Inquiries {
         boolean expired = db.sql("""
             with expected as (
                 select (item->>'store')::uuid store_id, period.starts_at,period.ends_at,
-                       (period.data->>'version')::uuid version_id
+                       (period.data->>'version')::uuid version_id,
+                       (item->'action'->>'id')::uuid alert_id,
+                       coalesce((item->'action'->>'version')::int,0) manual
                 from jsonb_array_elements(?::jsonb) item
                 cross join lateral (values (?::timestamptz,?::timestamptz,item->'current'),
                                            (?::timestamptz,?::timestamptz,item->'baseline'))
@@ -68,6 +70,7 @@ class Inquiries {
                   on m.store_id=e.store_id and m.starts_at=e.starts_at and m.ends_at=e.ends_at
                     and m.definition=? and m.source=?
                 where m.stale or m.version_id is distinct from e.version_id
+                   or e.manual<>coalesce((select max(version) from tw.handling h where h.alert_id=e.alert_id),0)
             )
             """).params(json.writeValueAsString(scope.locations()),
                 scope.day().atTime(scope.start()).atZone(Overview.ZONE).toOffsetDateTime(),

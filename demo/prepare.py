@@ -38,6 +38,7 @@ if __name__ == "__main__":
         first = UUID("a0000000-0000-0000-0000-000000000001")
         second = UUID("b0000000-0000-0000-0000-000000000002")
         windows = load(conn, root / "first", first, {"A", "B", "C"})
+        windows += load(conn, root / "refund", first, {"A"}, "refund")
         windows += load(conn, root / "correction", first, {"A"}, "correction")
         publish(conn, first, calculate(conn, first, windows))
         windows = load(conn, root / "second", second, {"A"})
