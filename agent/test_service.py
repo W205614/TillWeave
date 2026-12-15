@@ -25,13 +25,15 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(client.aclose)
         return client
 
-    def setUp(self):
+    async def asyncSetUp(self):
         self.nonce = str(uuid.uuid4())
         self.token = uuid.uuid4().hex
         self.headers = {"Authorization": "Bearer "+self.token, "X-Request-Id": self.nonce}
         with patch.dict("os.environ", {"TW_AGENT_TOKEN": self.token, "OPENAI_API_KEY": uuid.uuid4().hex},
                         clear=True):
-            self.client = self.client_for(service())
+            app = service()
+        await self.enterAsyncContext(app.router.lifespan_context(app))
+        self.client = self.client_for(app)
 
     async def test_disabled_and_private(self):
         with patch.dict("os.environ", {}, clear=True):
@@ -74,6 +76,25 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             res = await self.request(output, history)
             self.assertEqual(res.status_code, 502)
             self.assertEqual(res.json(), {"reason": "invalid_output"})
+
+    async def test_provider_connection_scope(self):
+        transports = []
+
+        async def upstream(transport, request):
+            transports.append(transport)
+            self.assertNotIn("cookie", request.headers)
+            return httpx.Response(503, headers={"Set-Cookie": "session=private; Path=/"},
+                                  text="sensitive", request=request)
+
+        with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", upstream):
+            for _ in range(2):
+                with self.assertLogs("agent.service", "WARNING") as logs:
+                    res = await self.client.post("/step", json=STEP, headers=self.headers)
+                self.assertEqual(logs.output, ["WARNING:agent.service:Model request failed status=503"])
+                self.assertEqual(res.status_code, 502)
+                self.assertEqual(res.json(), {"reason": "provider"})
+        self.assertEqual(len(transports), 2)
+        self.assertIs(transports[0], transports[1])
 
     async def test_timeout_and_error(self):
         for exc, status in [(httpx.ReadTimeout("sensitive"), 504), (httpx.ConnectError("sensitive"), 502)]:
