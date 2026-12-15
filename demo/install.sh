@@ -8,6 +8,9 @@ test "${#TW_DEMO_PASSWORD}" -ge 16
 test "${#TW_DEMO_PASSWORD}" -le 72
 case "$TW_DEMO_PASSWORD" in *[!A-Za-z0-9_-]*) echo "Use a random URL-safe demo password" >&2; exit 1;; esac
 compose() {
+    if [ -n "${TW_IMAGE_FILE:-}" ]; then
+        set -- -f "$TW_IMAGE_FILE" "$@"
+    fi
     docker compose -f compose.yml -f compose.app.yml "$@"
 }
 # Serialize initialization against real account creation. The marker exists only on demo volumes.

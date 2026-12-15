@@ -1,0 +1,77 @@
+name: Publish validated containers
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release tag (vX.Y.Z)
+        required: true
+        type: string
+      archive_sha256:
+        description: SHA-256 of the verified application image archive
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tillweave-container-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'W205614/TillWeave' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ inputs.version }}
+      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Verify the release and load the accepted images
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)" = "$GITHUB_SHA"
+          archive="application-images-$VERSION.tar.gz"
+          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$archive"
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$archive" | sha256sum --check
+          docker load --input "$archive"
+          for service in api web worker agent; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$service:$VERSION"
+            docker image inspect "$image" | jq -e --arg source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --arg sha "$GITHUB_SHA" --arg version "$VERSION" '
+                .[0] | .Os == "linux" and .Architecture == "amd64" and
+                (.Config.Labels | .["org.opencontainers.image.source"] == $source and
+                  .["org.opencontainers.image.revision"] == $sha and
+                  .["org.opencontainers.image.version"] == $version)'
+          done
+      - name: Publish by version without overwriting existing manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          for service in api web worker agent; do
+            repository="${GITHUB_REPOSITORY,,}-$service"
+            image="ghcr.io/$repository:$VERSION"
+            token=$(curl -fsS --user "$GITHUB_ACTOR:$GH_TOKEN" --get https://ghcr.io/token \
+              --data-urlencode service=ghcr.io --data-urlencode "scope=repository:$repository:pull,push" | jq -er .token)
+            status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
+              -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+              "https://ghcr.io/v2/$repository/manifests/$VERSION")
+            before=$(docker image inspect "$image" --format '{{.Id}}')
+            case "$status" in
+              404) docker push "$image" ;;
+              200) echo "Existing tag, verifying $image without pushing" ;;
+              *) echo "Manifest check failed for $image (HTTP $status)" >&2; exit 1 ;;
+            esac
+            docker pull "$image"
+            test "$before" = "$(docker image inspect "$image" --format '{{.Id}}')"
+            docker image inspect "$image" --format '{{json .RepoDigests}}' >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -35,7 +35,7 @@ TillWeave 是面向多门店企业的经营分析应用。总部运营可以比�
 
 ## 启动完整应用
 
-以下命令从源码构建，使用 Docker 的 Linux 容器、Docker Compose v2.30+ 和 POSIX shell。Windows 可使用 Docker Desktop 和 Git Bash。首次构建需能访问基础镜像和依赖仓库。完整栈不要求宿主安装 Java、Node.js 或 Python，默认不调用外部模型。
+可使用 [GitHub Packages](https://github.com/W205614?tab=packages&repo_name=TillWeave) 的 Linux/amd64 镜像或从源码构建。两种方式都需要 Docker 的 Linux 容器、Docker Compose v2.30+ 和 POSIX shell。Windows 可使用 Docker Desktop 和 Git Bash。完整栈不要求宿主安装 Java、Node.js 或 Python，默认不调用外部模型。
 
 | 目的 | 入口 |
 | --- | --- |
@@ -54,12 +54,32 @@ TillWeave 是面向多门店企业的经营分析应用。总部运营可以比�
 | `TW_DB_API`、`TW_DB_WORKER` | API 与 Worker 各自的数据库口令 |
 | `TW_WEB_PORT` | 可选，本机网页端口，默认 8080 |
 
+### 使用预构建镜像
+
+从[发布页](https://github.com/W205614/TillWeave/releases/latest)获取同一版本的源码、`compose.release.yml` 和 `SHA256SUMS`，将后两个文件放到解压后的源码根目录。配置好上面的四个口令后执行以下命令。保留 `TW_IMAGE_FILE`，以便演示安装也使用同版 Worker。
+
+```sh
+grep '  compose.release.yml$' SHA256SUMS | sha256sum -c -
+export COMPOSE_PROJECT_NAME=tillweave-app-dev TW_IMAGE_FILE=compose.release.yml
+docker compose -f compose.yml -f compose.app.yml -f "$TW_IMAGE_FILE" pull
+docker compose -f compose.yml -f compose.app.yml -f "$TW_IMAGE_FILE" up -d --no-build --wait
+docker compose -f compose.yml -f compose.app.yml -f "$TW_IMAGE_FILE" ps -a
+```
+
+可选调查服务需要另行配置模型密钥，见[只读调查](#可选的只读调查)。启用时在上述命令的子命令前追加 `-f compose.agent.yml -f compose.agent.release.yml`，最后一个文件取自同一发布页。
+
+### 从源码构建
+
+首次构建需能访问基础镜像和依赖仓库。使用新终端或先取消 `TW_IMAGE_FILE`。
+
 ```sh
 export COMPOSE_PROJECT_NAME=tillweave-app-dev
 docker compose -f compose.yml -f compose.app.yml config -q
 docker compose -f compose.yml -f compose.app.yml up -d --build --wait
 docker compose -f compose.yml -f compose.app.yml ps -a
 ```
+
+### 检查启动结果
 
 确认 `migrate` 已正常退出（退出码 0），数据库、API 和 Web 健康，Worker 正在运行。打开 [本机网页](http://127.0.0.1:8080/)，更改端口时同步调整地址。仅网页端口映射到本机回环地址。首次启动没有默认登录账号。
 
