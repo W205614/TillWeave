@@ -270,11 +270,17 @@ CSV 使用带 BOM 的 UTF-8，文本字段按双引号转义。公式型文本�
 
 ## 分配成员权限
 
-企业管理员使用 `POST /api/companies/{company}/members`。新账户发送 `login`、`password` 和 `assignment`，已有账户只发送该用户提供的 `existingAccount`（账户 UUID）和 `assignment`。成功返回 201 和 `accountId`。冲突返回 409，不能关联平台账户。
+企业管理员从“组织管理”进入“成员权限”，可搜索本企业可管理成员，新建或按本人提供的 UUID 关联账户。切换角色后重新选择范围与权限，提交前核对原权限和增减项。撤权立即切断后续访问，未结任务保留原负责人。替换授权可以恢复成员。此入口不提供全局账户目录，不允许修改平台身份、本人或其他企业管理员。
+
+升级先备份并执行迁移 024。既有成员版本从 1 开始，新增权限默认关闭。仅总部运营可获 `canPublishTargets`，仅数据管理员可获 `canSelectWindows`。授权本身不会发布目标或改变汇总窗口。新旧客户端均须给成员写入请求增加查询参数 `requestId`（UUID），替换与撤回另传最新 `version`。请求编号和内容相同可安全重放，内容变化或版本过期返回 409，须重新核对。
+
+`GET /api/companies/{company}/members` 返回本企业可管理成员、版本、角色、权限和直接授权范围。可通过 `q` 查询账号片段或完整 UUID，`page` 从 0 开始，每页按账号排序展示 20 条，多取一条判断能否翻页。
+
+企业管理员使用 `POST /api/companies/{company}/members?requestId={uuid}`。新账户发送 `login`、`password` 和 `assignment`，已有账户只发送该用户提供的 `existingAccount`（账户 UUID）和 `assignment`。成功返回 201 和 `accountId`。冲突返回 409，不能关联平台账户。
 
 `assignment` 包含 `role`、区域 UUID 数组 `regions` 和门店 UUID 数组 `stores`。店长 `MANAGER` 只分配门店，区域经理 `REGION` 只分配区域，两者都必须有范围。总部运营 `HQ`、分析师 `ANALYST`、数据管理员 `DATA` 与审计员 `AUDITOR` 可按需分配范围。授予范围不代表授予全部功能。
 
-在成员路径后追加 `/{accountId}/access`，以 POST 直接提交新的分配对象，可替换授权或恢复成员。追加 `/{accountId}/revoke` 并 POST 可撤回本企业全部授权。任一目标不可见或停用时分配整笔回滚，返回 404。企业管理员不能通过此接口指定或修改管理员。
+在成员路径后追加 `/{accountId}/access?requestId={uuid}&version={version}`，以 POST 直接提交新的分配对象，可替换授权或恢复成员。追加 `/{accountId}/revoke?requestId={uuid}&version={version}` 并 POST 可撤回本企业全部授权。任一目标不可见或停用时分配整笔回滚，返回 404。企业管理员不能通过此接口指定或修改管理员。
 
 ## 启动完整应用
 
