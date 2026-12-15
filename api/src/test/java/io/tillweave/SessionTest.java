@@ -91,6 +91,7 @@ class SessionTest {
             var context = json.readTree(send("session/companies/"+company,"",csrf()).body());
             assertTrue(context.get("canImport").asBoolean());
             assertFalse(context.get("canRecompute").asBoolean());
+            assertEquals(403,send("companies/"+company+"/metrics",null,null).statusCode());
             String store = context.get("stores").get(0).get("id").asString();
             String base = "companies/"+company+"/uploads";
             String path = base+"/"+store;
@@ -362,6 +363,9 @@ class SessionTest {
             assertEquals(200,report.statusCode(),report.body());
             var data = json.readTree(report.body());
             assertEquals("2026-12-08",data.get("day").asString());
+            var directory = json.readTree(send("companies/"+first+"/metrics",null,null).body());
+            assertEquals(data.get("definition"),directory.get("definition"));
+            assertEquals(9,directory.get("metrics").size());
             assertEquals(1,data.get("comparable").asInt());
             assertEquals("-700.00",data.get("difference").asString());
             assertEquals("-35.71",data.get("percent").asString());
