@@ -4,7 +4,7 @@
 
 执行 `python -m unittest demo.test_generate worker.test_quality` 验证源交付和 Worker 质检，使用 Python 3.13 标准库。
 
-运行 `sh db/test.sh worker` 同时验证数据库及 Python 入库集成。测试镜像使用 Python 3.13 和按哈希固定的 [Psycopg 3](https://github.com/psycopg/psycopg)（LGPL-3.0），仅挂载只读的 Worker、演示目录，与临时数据库共享隔离网络。无须安装本机 Python 驱动。迁移 003 新建原始交付、分片与质检错误表，旧库按下节迁移，无需回填。
+运行 `sh db/test.sh worker` 同时验证数据库及 Python 入库集成。测试与运行镜像使用同一 Python 3.13 Alpine 基础镜像和按哈希固定的 [Psycopg 3](https://github.com/psycopg/psycopg)（LGPL-3.0），仅挂载只读的 Worker、演示目录，与临时数据库共享隔离网络。无须安装本机 Python 驱动。迁移 003 新建原始交付、分片与质检错误表，旧库按下节迁移，无需回填。
 
 ## 数据库
 
@@ -55,6 +55,8 @@ API 和浏览器测试均使用 Worker 向隔离库导入、对账并发布演�
 image=$(docker build -q agent)
 docker run --rm --network none --entrypoint python -v "$PWD/agent/test_service.py:/app/agent/test_service.py:ro" "$image" -m unittest agent.test_service
 ```
+
+调查服务与 Worker 安装完依赖后移除 pip。更新基础镜像时需重新验证 Linux musl 的 x86_64 和 aarch64 二进制包哈希，重建服务并运行离线测试、Worker 集成与完整应用测试。
 
 依赖变更后使用 uv 0.12.3 在根目录执行 `uv pip compile agent/requirements.in --python-version 3.13 --python-platform x86_64-unknown-linux-gnu --generate-hashes --no-header --no-emit-index-url --only-binary :all: -o agent/requirements.txt --quiet`，核对版本、来源、哈希及镜像内安装结果。
 
