@@ -3,6 +3,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from worker.declines import evaluate, lock_store
 from worker.delivery import scope
 from worker.metrics import Window, sales
 
@@ -51,6 +52,7 @@ def publish(conn, tenant, candidates):
 
 def publish_locked(conn, tenant, candidates):
     versions = {}
+    locked = None
     for item in sorted(candidates, key=lambda c: (c.store_id, c.window.source,
                                                    c.window.start, c.window.end)):
         w = item.window
@@ -59,6 +61,9 @@ def publish_locked(conn, tenant, candidates):
         store_id, = conn.execute("SELECT tw.lock_active_store(%s)", (w.store,)).fetchone()
         if store_id != item.store_id:
             raise LookupError("store unavailable")
+        if locked != store_id:
+            lock_store(conn, tenant, store_id)
+            locked = store_id
         generation, = conn.execute("SELECT tw.lock_generation(%s)", (store_id,)).fetchone()
         if generation != item.generation:
             raise StaleInput(w.store)
@@ -78,6 +83,7 @@ def publish_locked(conn, tenant, candidates):
             WHERE store_id=%s AND source=%s AND starts_at=%s AND ends_at=%s
               AND definition=%s AND generation=%s
         """, key).fetchone()
+    evaluate(conn, versions.values())
     return versions
 
 
