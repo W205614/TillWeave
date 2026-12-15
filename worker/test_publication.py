@@ -46,6 +46,45 @@ class Publication(unittest.TestCase):
             scope(api, tenant)
             return api.execute(sql, params).fetchall()
 
+    def test_event_revisions(self):
+        window = dinner("C", "history")
+        self.ingest("C", window.source)
+        old = publish(self.conn, FIRST, calculate(self.conn, FIRST, [window]))[window]
+        raw, files = load(self.root / "first/C-2026-12-08")
+        data = {**json.loads(raw), "source": window.source, "revision": 2}
+        data["files"][0]["amount_fen"] = 7000
+        files["payment-1.csv"] = files["payment-1.csv"].replace(b"2000", b"3000", 1)
+        receipt = receive(self.conn, FIRST, {"C"}, json.dumps(data).encode(), files)
+        post(self.conn, FIRST, {"C"}, receipt.delivery_id)
+        new = publish(self.conn, FIRST, calculate(self.conn, FIRST, [window]))[window]
+        sql = """
+            SELECT revision,sum(amount_fen) FROM tw.version_event
+            WHERE version_id=%s AND in_window AND kind='payment' GROUP BY revision
+        """
+        self.assertEqual(self.query(sql, (old,)), [(1, 6000)])
+        self.assertEqual(self.query(sql, (new,)), [(2, 7000)])
+        self.assertEqual(self.query(sql, (new,), SECOND), [])
+        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+            self.query("SELECT * FROM tw.observation LIMIT 1", ())
+
+    def test_original_payment_and_catalog(self):
+        window = dinner("A", "original")
+        raw, files = load(self.root / "first/A-2026-12-07")
+        manifest = json.dumps({**json.loads(raw), "source": window.source}).encode()
+        receipt = receive(self.conn, FIRST, {"A"}, manifest, files)
+        post(self.conn, FIRST, {"A"}, receipt.delivery_id)
+        self.ingest("A", window.source)
+        version = publish(self.conn, FIRST, calculate(self.conn, FIRST, [window]))[window]
+        sql = """
+            SELECT count(*) FILTER (WHERE kind='payment' AND in_window),
+                   sum(amount_fen) FILTER (WHERE kind='payment' AND NOT in_window),
+                   sum(units) FILTER (WHERE kind='line' AND name='招牌饭' AND sale_at IS NOT NULL),
+                   count(*) FILTER (WHERE kind='refund'),
+                   count(*) FILTER (WHERE kind='inventory' AND units=0)
+            FROM tw.version_event WHERE version_id=%s
+        """
+        self.assertEqual(self.query(sql, (version,)), [(70, 10000, 6, 3, 1)])
+
     def test_supplement(self):
         window = dinner("B", "supplement")
         self.ingest("B", "supplement", partial=True)

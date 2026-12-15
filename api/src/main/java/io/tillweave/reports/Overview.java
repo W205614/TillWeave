@@ -19,7 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 @RestController
 @RequestMapping("/api/companies/{company}")
 class Overview {
-    static final int DEFINITION = 2;
+    static final int DEFINITION = 3;
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final JdbcClient db;
     private final TenantAccess access;
