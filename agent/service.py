@@ -28,8 +28,7 @@ PROMPT = """你是只读门店经营诊断助手。只能使用所给工具，�
 position=0 表示整个范围，正整数表示范围中的门店序号。单店时使用 0。
 net=净销售差额，paid=支付差额，refund=退款增加额，均为元。orders 和 ticket 为上周到本期。
 item_N 是按成交额变化绝对值排名的商品，segment_N 是首位商品各时段变化，不能重复累加。
-支付和退款都没有变化时复核覆盖，选择 unchanged。退款主导请引用退款成功日和原交易日。引用净销售、支付、退款、变化首位商品及支持和反驳假设的分时段证据。已有证据不要重复查询。只选择证据编号和下一步，不得推断因果、编造数字、执行写操作。"""
-PATHS = ["payments", "refunds", "mixed", "unchanged", "review"]
+支付和退款都没有变化时复核覆盖。退款主导请引用退款成功日和原交易日。引用净销售、支付、退款、变化首位商品及支持和反驳假设的分时段证据。已有证据不要重复查询。只选择证据编号和下一步，不得推断因果、编造数字、执行写操作。"""
 CHECKS = ["stock_log", "refund_records", "orders", "observe", "none"]
 
 
@@ -78,9 +77,8 @@ def payload(step):
                                      "properties": {"position": {"type": "integer", "minimum": 0,
                                          "maximum": step.stores if step.stores>1 else 0}},
                                      "required": ["position"]}})
-    schema = {"type": "object", "additionalProperties": False, "required": ["path", "check", "refs"],
-              "properties": {"path": {"type": "string", "enum": PATHS},
-                             "check": {"type": "string", "enum": CHECKS},
+    schema = {"type": "object", "additionalProperties": False, "required": ["check", "refs"],
+              "properties": {"check": {"type": "string", "enum": CHECKS},
                              "refs": {"type": "array", "items": {"type": "string", "enum": list(dict.fromkeys(keys))}}}}
     return {"model": MODEL, "instructions": PROMPT, "input": messages, "tools": tools,
             "store": False, "parallel_tool_calls": False, "max_output_tokens": 450,
@@ -115,7 +113,7 @@ def parse(data, step):
     valid = set(step.initial)
     for exchange in step.history:
         valid.update(exchange.facts)
-    if (set(answer)!={"path", "check", "refs"} or answer["path"] not in PATHS
+    if (set(answer)!={"check", "refs"}
             or answer["check"] not in CHECKS or not isinstance(answer["refs"], list)
             or not answer["refs"] or len(answer["refs"]) > 32 or not set(answer["refs"]) <= valid):
         raise ValueError("invalid evidence")

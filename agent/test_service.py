@@ -15,7 +15,7 @@ HISTORY = [{"call": "call_1", "tool": "breakdown", "position": 0, "facts": {"bre
 
 
 def message(ref):
-    verdict = {"path": "payments", "check": "stock_log", "refs": [ref]}
+    verdict = {"check": "stock_log", "refs": [ref]}
     return {"type": "message", "content": [{"type": "output_text", "text": json.dumps(verdict)}]}
 
 
