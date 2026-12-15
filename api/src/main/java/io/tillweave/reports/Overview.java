@@ -47,7 +47,7 @@ class Overview {
                   List<Store> authorized, List<Row> rows, int comparable, Amounts current, Amounts baseline,
                   String difference, String percent, List<String> currentTrend, List<String> baselineTrend) {}
 
-    private static String yuan(BigInteger fen) {
+    static String yuan(BigInteger fen) {
         return new BigDecimal(fen, 2).toPlainString();
     }
 

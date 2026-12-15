@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope } from './api'
-import { money, stamp, status, type Report } from './report'
+import { money, stamp, status, type Report, type Row } from './report'
+import Investigation from './Investigation.vue'
 import Trend from './Trend.vue'
 
 const { scope } = defineProps<{ scope: Scope }>()
 const emit = defineEmits<{ expired: [] }>()
 const report = shallowRef<Report>()
+const selected = shallowRef<Row>()
 const choices = shallowRef(scope.stores)
 const loading = ref(false)
 const error = ref('')
@@ -116,7 +118,10 @@ onUnmounted(() => pending?.abort())
           <span>门店</span><span>本期净销售</span><span>上周净销售</span><span>差额</span><span>数据状态</span>
         </div>
         <div v-for="row in report.rows" :key="row.store.id" class="grid entry">
-          <strong>{{ row.store.name }}</strong>
+          <strong>
+            <button class="inspect" v-if="row.difference !== null" @click="selected = row">{{ row.store.name }}</button>
+            <template v-else>{{ row.store.name }}</template>
+          </strong>
           <span data-label="本期">{{ money(row.current?.amounts?.net) }}</span>
           <span data-label="上周">{{ money(row.baseline?.amounts?.net) }}</span>
           <b :class="{loss: Number(row.difference)<0}" data-label="差额">{{ money(row.difference) }}</b>
@@ -127,6 +132,8 @@ onUnmounted(() => pending?.abort())
         </div>
         <p v-if="!report.rows.length">当前没有可访问的门店</p>
       </article>
+      <Investigation v-if="selected" :row="selected" :report="report" :company="scope.company"
+                     @close="selected = undefined" @expired="emit('expired')"/>
       <details>
         <summary>口径 v{{ report.definition }} · {{ stamp(report.refreshed) }} 刷新</summary>
         两期仅合计相同的可比门店。净销售额为支付成交额减成功退款额，均按成功时间记入。客单价为支付成交额除以去重支付订单数。
@@ -163,6 +170,7 @@ onUnmounted(() => pending?.abort())
 .grid { display:grid; grid-template-columns:1fr 1fr 1fr 1fr 2fr; gap:12px; align-items:center; padding:13px 8px }
 .titles { background:#f5f6fa; margin-top:14px }
 .entry + .entry { border-top:1px solid #edf0f6 }
+.inspect { color:#403dcc; background:#f1f0ff; padding:10px 14px; min-height:44px; text-decoration:underline }
 .ok { color:#13705a; background:#e3f7f1; border-radius:6px; padding:4px 8px; font-size:14px }
 .gap,.empty { color:#934705; font-size:14px }
 summary { cursor:pointer; padding:6px 0 }
