@@ -11,7 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Component
 public class TenantAccess {
-    public record Member(UUID id, String role) {
+    public record Member(UUID id, String role, boolean canExport) {
         public void require(String... roles) {
             if (!List.of(roles).contains(role)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);
@@ -36,10 +36,10 @@ public class TenantAccess {
     Member resolve(Principal user, UUID tenant) {
         db.sql("select set_config('tw.tenant_id',?,true)").param(tenant.toString()).query(String.class).single();
         return db.sql("""
-            select m.account_id, m.role from tw.member m join tw.tenant t using(tenant_id)
+            select m.account_id, m.role, m.can_export from tw.member m join tw.tenant t using(tenant_id)
             where m.account_id=tw.active_account(?) and m.active and t.active for share of t,m
             """).param(user.getName())
-            .query((row,i) -> new Member(row.getObject(1, UUID.class), row.getString(2)))
+            .query((row,i) -> new Member(row.getObject(1, UUID.class), row.getString(2), row.getBoolean(3)))
             .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
     }
 
@@ -54,7 +54,7 @@ public class TenantAccess {
             .query((rs,i) -> new Store(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3))).list();
     }
 
-    void audit(UUID actor, String action, UUID target) {
+    public void audit(UUID actor, String action, UUID target) {
         db.sql("insert into tw.audit(tenant_id,actor_id,action,target) values(tw.current_tenant(),?,?,?)")
             .params(actor,action,target).update();
     }

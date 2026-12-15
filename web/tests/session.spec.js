@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 for (const width of [1440, 1024, 768, 390, 360]) {
   test(`会话与门店范围 ${width}`, async ({ page }) => {
@@ -18,6 +19,16 @@ for (const width of [1440, 1024, 768, 390, 360]) {
     await expect(page.locator('.net')).toContainText('−¥700')
     await expect(page.locator('.gap')).toContainText('订单仅到 1/2')
     await expect(page.locator('.legend')).toContainText('上周 ¥1,960')
+    const ready = page.waitForEvent('download')
+    await page.getByRole('button', { name:'导出 CSV' }).click()
+    const file = await ready
+    expect(file.suggestedFilename()).toBe('TillWeave-2026-12-08.csv')
+    const csv = await readFile(await file.path(), 'utf8')
+    expect(csv).toContain('订单仅到 1/2')
+    expect(csv).toContain('1/2,1400.00,140.00,1260.00')
+    expect(csv).toContain(',-700.00,')
+    expect(csv).not.toContain('C 店')
+    if (width===1440) await file.saveAs('test-results/overview.csv')
     await expect(page.getByText('C 店', { exact: true })).toHaveCount(0)
     await page.screenshot({ path: `test-results/stores-${width}.png`, fullPage: true })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
@@ -53,6 +64,7 @@ for (const width of [1440, 1024, 768, 390, 360]) {
     await page.getByRole('button', { name: '乙企业' }).click()
     await expect(page.locator('.entry').getByText('A 店', { exact: true })).toBeVisible()
     await expect(page.locator('.entry')).toContainText('¥140')
+    await expect(page.getByRole('button', { name:'导出 CSV' })).toHaveCount(0)
     await expect(page.getByText('B 店', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: '退出登录' }).click()
     await expect(page.getByRole('heading', { name: '登录' })).toBeVisible()
@@ -60,6 +72,22 @@ for (const width of [1440, 1024, 768, 390, 360]) {
     await expect(page.getByRole('heading', { name: '登录' })).toBeVisible()
   })
 }
+
+test('店长仅导出授权门店并保护公式型名称', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('账号').fill('exporter')
+  await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
+  await page.getByRole('button', { name: '登录' }).click()
+  await page.getByRole('button', { name: '甲企业' }).click()
+  const ready = page.waitForEvent('download')
+  await page.getByRole('button', { name:'导出 CSV' }).click()
+  const file = await ready
+  const csv = await readFile(await file.path(), 'utf8')
+  expect(csv).toContain('"C","\t=1+2"')
+  expect(csv).not.toContain('A 店')
+  expect(csv).not.toContain('B 店')
+  await file.saveAs('test-results/manager.csv')
+})
 
 test('补齐后两期同时纳入 B 店', async ({ page }) => {
   await page.goto('/')

@@ -18,7 +18,38 @@ const store = ref('')
 const start = ref('18:00')
 const end = ref('20:00')
 const filters = ref(false)
+const exporting = ref(false)
 let pending: AbortController | undefined
+
+async function download() {
+  const selectedReport = report.value
+  if (!selectedReport || exporting.value) return
+  exporting.value = true
+  error.value = ''
+  try {
+    const { token } = await request<{ token: string }>('csrf')
+    const response = await fetch(`/api/companies/${scope.company}/exports/${selectedReport.trace}`, {
+      method: 'POST', headers: { 'X-CSRF-TOKEN':token }, cache:'no-store'
+    })
+    if (response.status === 404) {
+      if (report.value === selectedReport) error.value = '导出范围或快照已失效，请重新查询'
+      return
+    }
+    if (!response.ok) throw new RequestError(response.status)
+    const file = await response.blob()
+    if (report.value !== selectedReport) return
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(file)
+    link.download = `TillWeave-${selectedReport.day}.csv`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  } catch (e) {
+    if (e instanceof RequestError && [401,403].includes(e.status)) emit('expired')
+    else error.value = '导出失败，请重试'
+  } finally {
+    exporting.value = false
+  }
+}
 
 async function refresh() {
   pending?.abort()
@@ -53,13 +84,17 @@ async function refresh() {
   }
 }
 onMounted(refresh)
-onUnmounted(() => pending?.abort())
+onUnmounted(() => {
+  pending?.abort()
+  report.value = undefined
+})
 </script>
 
 <template>
   <div class="overview">
     <header>
       <h2>经营总览</h2>
+      <button class="switch export" v-if="report?.canExport" @click="download" :disabled="exporting">导出 CSV</button>
       <button class="filter-toggle" :aria-expanded="filters" @click="filters = !filters">筛选</button>
     </header>
     <form class="controls" :class="{ expanded: filters }" @submit.prevent="refresh">
@@ -76,6 +111,7 @@ onUnmounted(() => pending?.abort())
     <p v-if="loading" aria-live="polite">正在获取经营数据…</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="report">
+      <p v-if="report.overLimit" class="gap">门店数超过导出上限，请缩小范围</p>
       <div class="summary">
         <strong>可比门店 {{ report.comparable }}/{{ report.rows.length }}</strong>
         <span>已授权 {{ report.authorized.length }} 家 · {{ report.day }} 对比 {{ report.baselineDay }}</span>
@@ -157,6 +193,7 @@ onUnmounted(() => pending?.abort())
 .controls input:not([type]) { max-width:140px }
 .controls button,.filter-toggle { margin:0; padding:10px 24px; width:auto; height:44px; background:#514ee3; color:white }
 .filter-toggle { display:none }
+.export { margin-left:auto }
 .summary { display:flex; align-items:center; flex-wrap:wrap; margin:16px 0; gap:6px 18px; color:#525a73; font-size:14px }
 .summary strong { color:#403dcc; border-radius:6px; background:#e8e7ff; padding:6px 10px }
 .panel { background:white; border:1px solid #e4e7f1; padding:20px; border-radius:12px; margin-bottom:16px }
