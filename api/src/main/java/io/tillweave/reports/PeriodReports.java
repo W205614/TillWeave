@@ -25,13 +25,15 @@ class PeriodReports {
     private final DailyCoverage coverage;
     private final JdbcClient db;
     private final PeriodFrames frames;
+    private final RegionRankings regions;
     private static final int PAGE_SIZE = 20;
 
-    PeriodReports(TenantAccess access, DailyCoverage coverage, JdbcClient db, PeriodFrames frames) {
+    PeriodReports(TenantAccess access, DailyCoverage coverage, JdbcClient db, PeriodFrames frames, RegionRankings regions) {
         this.access = access;
         this.coverage = coverage;
         this.db = db;
         this.frames = frames;
+        this.regions = regions;
     }
 
     enum Period { DAY, WEEK, MONTH }
@@ -55,7 +57,8 @@ class PeriodReports {
     }
     record StoreResult(Store store, Summary summary) {}
     record Report(UUID trace, Instant generated, LocalDate today, Period period, LocalDate start, LocalDate end,
-                  LocalDate cutoff, List<Store> authorized, Summary total, List<StoreResult> stores) {}
+                  LocalDate cutoff, List<Store> authorized, Summary total, List<StoreResult> stores,
+                  List<RegionRankings.Row> regions) {}
     record CalendarDay(LocalDate day, DailyCoverage.Region region, DailyCoverage.Status status,
                        String net, String target, Integer targetRevision, boolean conflict) {
         static CalendarDay of(RatedDay row) {
@@ -88,7 +91,8 @@ class PeriodReports {
         var rows = selected.stream().map(s -> new StoreResult(s,
             PeriodTotals.summarize(grouped.get(s),range.cutoff(),today))).toList();
         var report = new Report(UUID.randomUUID(),generated,today,period,range.start(),range.end(),range.cutoff(),
-            allowed,PeriodTotals.summarize(days,range.cutoff(),today),rows);
+            allowed,PeriodTotals.summarize(days,range.cutoff(),today),rows,
+            actor.role().equals("MANAGER") ? List.of() : regions.read(days,range,today));
         frames.save(company,actor,report,days);
         return report;
     }
