@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from math import ceil
 
 
 @dataclass(frozen=True)
@@ -90,11 +91,27 @@ def sales(conn, store_id, window):
         "orders": len(payments) if paid is not None else None,
         "refund_fen": refunded,
         "net_fen": net,
+        "net_10m": net_series(conn, params) if net is not None else None,
         "exclusions": reasons,
         "pending": sorted(pending, key=lambda p: p["order"]),
         "products": product_totals(conn, store_id, window.source, products)
                     if paid is not None and ready("line") else None,
     }
+
+
+def net_series(conn, params):
+    store, source, start, end = params
+    values = [0] * ceil((end - start).total_seconds() / 600)
+    for index, amount in conn.execute("""
+        SELECT floor(extract(epoch FROM (occurred_at - %s::timestamptz)) / 600)::int,
+               sum(CASE kind WHEN 'payment' THEN amount_fen ELSE -amount_fen END)
+        FROM tw.current_fact
+        WHERE kind IN ('payment','refund') AND store_id=%s AND source=%s
+          AND occurred_at >= %s AND occurred_at < %s
+        GROUP BY 1
+    """, (start, store, source, start, end)):
+        values[index] = int(amount)
+    return values
 
 
 def product_totals(conn, store_id, source, orders):

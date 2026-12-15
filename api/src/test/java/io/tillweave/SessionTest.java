@@ -196,11 +196,28 @@ class SessionTest {
             assertEquals(2, a.size());
             assertEquals("A", a.get(0).get("code").asString());
             assertEquals("B", a.get(1).get("code").asString());
+            String overview = "companies/"+first+"/overview";
+            var report = send(overview,null,null);
+            assertEquals(200,report.statusCode(),report.body());
+            var data = json.readTree(report.body());
+            assertEquals("2026-12-08",data.get("day").asString());
+            assertEquals(1,data.get("comparable").asInt());
+            assertEquals("-700.00",data.get("difference").asString());
+            assertEquals("-35.71",data.get("percent").asString());
+            assertEquals("1260.00",data.get("currentTrend").get(12).asString());
+            assertEquals("1960.00",data.get("baseline").get("net").asString());
+            assertEquals(2,data.get("rows").size());
+            assertEquals(1,data.get("rows").get(1).get("current").get("received").asInt());
+            String onlyB = overview+"?store="+a.get(1).get("id").asString();
+            assertTrue(json.readTree(send(onlyB,null,null).body()).get("difference").isNull());
+            assertEquals(404,send(overview+"?store="+UUID.randomUUID(),null,null).statusCode());
+            assertEquals(400,send(overview+"?start=21:00",null,null).statusCode());
             assertEquals(403, send(route+UUID.randomUUID(),"",csrf()).statusCode());
             assertEquals(200, send(scope,null,null).statusCode());
             var b = json.readTree(send(route+second,"",csrf()).body()).get("stores");
             assertEquals(1, b.size());
             assertNotEquals(a.get(0).get("id"),b.get(0).get("id"));
+            assertEquals(403,send(overview,null,null).statusCode());
             assertEquals(403, send(scope,null,null).statusCode());
             seed.executeUpdate("""
                 update tw.member set active=false where tenant_id='b0000000-0000-0000-0000-000000000002'
@@ -213,6 +230,8 @@ class SessionTest {
                 delete from tw.region_grant where account_id=(select account_id from tw.account where login='reader')
                 """);
             assertEquals(0, json.readTree(send(scope,null,null).body()).get("stores").size());
+            assertEquals(404,send(onlyB,null,null).statusCode());
+            assertEquals(0,json.readTree(send(overview,null,null).body()).get("rows").size());
         }
     }
 

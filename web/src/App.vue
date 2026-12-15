@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import Overview from './Overview.vue'
 import { post, request, RequestError, type Account, type Company, type Scope } from './api'
 
 const account = ref<Account>()
@@ -11,6 +12,7 @@ const password = ref('')
 const busy = ref(false)
 const loading = ref(true)
 const error = ref('')
+const showReport = ref(false)
 const roles: Record<string,string> = {
   MANAGER: '店长', ADMIN: '企业管理员', REGION: '区域经理', ANALYST: '分析师',
   HQ: '总部运营', DATA: '数据管理员', AUDITOR: '审计员'
@@ -68,6 +70,7 @@ function choose(company: Company) {
   run(async () => {
     scope.value = await post<Scope>('session/companies/' + company.id)
     current.value = company
+    showReport.value = ['HQ','REGION','MANAGER','ANALYST'].includes(scope.value.role)
   })
 }
 
@@ -105,7 +108,7 @@ onMounted(() => run(restore))
         </svg>
       </template>
       <template v-else>
-        <div class="nav">企业与门店</div>
+        <div class="nav">{{ showReport && current ? '经营总览' : '企业与门店' }}</div>
         <footer>
           <strong>{{ account.login }}</strong>
           <small v-if="scope">{{ roles[scope.role] }}</small>
@@ -124,13 +127,15 @@ onMounted(() => run(restore))
         <button type="submit" :disabled="busy">{{ busy ? '登录中…' : '登录' }}</button>
       </form>
     </section>
-    <section v-else>
+    <section v-else :class="{ dashboard: current && showReport }">
       <p v-if="error" role="alert">{{ error }}</p>
       <template v-if="current && scope">
         <header>
           <h1>{{ current.name }}</h1>
           <button class="switch" :disabled="busy" @click="current = scope = undefined">切换企业</button>
         </header>
+        <Overview v-if="showReport" :scope="scope" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>
+        <template v-else>
         <h2>授权门店 <span>{{ scope.stores.length }}</span></h2>
         <p v-if="!scope.stores.length">暂无门店访问权限</p>
         <ul>
@@ -138,6 +143,7 @@ onMounted(() => run(restore))
             <span class="code">{{ store.code }}</span><strong>{{ store.name }}</strong>
           </li>
         </ul>
+        </template>
       </template>
       <template v-else>
         <h1>选择企业</h1>

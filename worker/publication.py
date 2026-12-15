@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 from worker.delivery import scope
 from worker.metrics import Window, sales
 
-DEFINITION = 1
+DEFINITION = 2
 
 
 class StaleInput(Exception):

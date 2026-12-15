@@ -1,0 +1,181 @@
+package io.tillweave.reports;
+
+import io.tillweave.identity.TenantAccess;
+import io.tillweave.identity.TenantAccess.Store;
+import jakarta.servlet.http.HttpSession;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.RoundingMode;
+import java.security.Principal;
+import java.time.*;
+import java.util.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
+
+@RestController
+@RequestMapping("/api/companies/{company}")
+class Overview {
+    static final int DEFINITION = 2;
+    static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    private final JdbcClient db;
+    private final TenantAccess access;
+    private final JsonMapper json;
+
+    Overview(JdbcClient db, TenantAccess access, JsonMapper json) {
+        this.db = db;
+        this.access = access;
+        this.json = json;
+    }
+
+    record Amounts(String paid, String refund, String net, long orders, String ticket) {
+        static Amounts of(BigInteger paid, BigInteger refund, long orders) {
+            var sales = new BigDecimal(paid, 2);
+            return new Amounts(sales.toPlainString(), yuan(refund), yuan(paid.subtract(refund)), orders,
+                orders == 0 ? null : sales.divide(BigDecimal.valueOf(orders),2,RoundingMode.HALF_UP).toPlainString());
+        }
+    }
+
+    record Period(UUID version, Instant published, List<String> exclusions, int received,
+                  int expected, Amounts amounts, List<String> cumulative) {}
+    record Row(Store store, Period current, Period baseline, String difference) {}
+    record Report(UUID trace, Instant refreshed, int definition, String currency, String zone,
+                  LocalDate day, LocalDate baselineDay, String source, LocalTime start, LocalTime end,
+                  List<Store> authorized, List<Row> rows, int comparable, Amounts current, Amounts baseline,
+                  String difference, String percent, List<String> currentTrend, List<String> baselineTrend) {}
+
+    private static String yuan(BigInteger fen) {
+        return new BigDecimal(fen, 2).toPlainString();
+    }
+
+    private Period period(UUID version, Instant published, boolean stale, String result) {
+        var data = json.readTree(result);
+        var reasons = new ArrayList<String>();
+        if (stale) reasons.add("stale");
+        data.get("exclusions").forEach(reason -> reasons.add(reason.asString()));
+        var payment = data.path("sources").path("payment");
+        var series = new ArrayList<String>();
+        Amounts amounts = null;
+        if (!data.get("net_fen").isNull()) {
+            amounts = Amounts.of(data.get("paid_fen").bigIntegerValue(),
+                data.get("refund_fen").bigIntegerValue(), data.get("orders").longValue());
+            var sum = BigInteger.ZERO;
+            series.add(yuan(sum));
+            for (var point : data.get("net_10m")) {
+                sum = sum.add(point.bigIntegerValue());
+                series.add(yuan(sum));
+            }
+        }
+        return new Period(version,published,reasons,payment.path("received").asInt(0),
+            payment.path("expected").asInt(0),amounts,series);
+    }
+
+    private static BigInteger fen(String value) {
+        return new BigDecimal(value).movePointRight(2).toBigIntegerExact();
+    }
+
+    private static Amounts total(List<Period> periods) {
+        var paid = BigInteger.ZERO;
+        var refund = BigInteger.ZERO;
+        long orders = 0;
+        for (var period : periods) {
+            var amount = period.amounts();
+            paid = paid.add(fen(amount.paid()));
+            refund = refund.add(fen(amount.refund()));
+            orders += amount.orders();
+        }
+        return Amounts.of(paid,refund,orders);
+    }
+
+    private static List<String> trend(List<Period> periods) {
+        var series = new ArrayList<String>();
+        for (int i = 0; i < periods.getFirst().cumulative().size(); i++) {
+            var sum = BigInteger.ZERO;
+            for (var period : periods) sum = sum.add(fen(period.cumulative().get(i)));
+            series.add(yuan(sum));
+        }
+        return series;
+    }
+
+    private static boolean comparable(Period p) {
+        return p != null && p.exclusions().isEmpty();
+    }
+
+    @GetMapping("/overview")
+    @Transactional
+    Report overview(@PathVariable UUID company, Principal user, HttpSession session,
+                    @RequestParam(required=false) LocalDate day,
+                    @RequestParam(required=false) UUID store,
+                    @RequestParam(defaultValue="demo") String source,
+                    @RequestParam(defaultValue="18:00") LocalTime start,
+                    @RequestParam(defaultValue="20:00") LocalTime end) {
+        var actor = access.current(session,user,company);
+        actor.require("HQ","REGION","MANAGER","ANALYST");
+        if (!source.matches("[A-Za-z0-9_-]{1,80}") || !start.isBefore(end)
+                || start.toSecondOfDay()%60 != 0 || end.toSecondOfDay()%60 != 0
+                || start.getNano()!=0 || end.getNano()!=0
+                || day != null && (day.getYear()<2 || day.getYear()>9999)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        var allowed = access.stores(actor);
+        var stores = allowed.stream().filter(s -> store == null || s.id().equals(store)).toList();
+        if (store != null && stores.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var ids = stores.stream().map(Store::id).toList();
+        if (day == null && !ids.isEmpty()) {
+            day = db.sql("""
+                select (starts_at at time zone 'Asia/Shanghai')::date from tw.metric_version
+                where store_id in (:ids) and source=:source and definition=:definition
+                  and (starts_at at time zone 'Asia/Shanghai')::time=:start
+                  and (ends_at at time zone 'Asia/Shanghai')::time=:end
+                order by starts_at desc limit 1
+                """).param("ids",ids).param("source",source).param("definition",DEFINITION)
+                .param("start",start).param("end",end).query(LocalDate.class).optional().orElse(null);
+        }
+        if (day == null) day = LocalDate.now(ZONE);
+        var prior = day.minusWeeks(1);
+        var current = new HashMap<UUID,Period>();
+        var baseline = new HashMap<UUID,Period>();
+        if (!ids.isEmpty()) {
+            db.sql("""
+                select store_id, starts_at=:start, version_id,published_at,stale,
+                       result - '{pending,products,deliveries}'::text[]
+                from tw.latest_metric where store_id in (:ids) and source=:source and definition=:definition
+                  and ((starts_at=:start and ends_at=:end) or (starts_at=:prior and ends_at=:priorEnd))
+                """).param("ids",ids).param("source",source).param("definition",DEFINITION)
+                .param("start",day.atTime(start).atZone(ZONE).toOffsetDateTime())
+                .param("end",day.atTime(end).atZone(ZONE).toOffsetDateTime())
+                .param("prior",prior.atTime(start).atZone(ZONE).toOffsetDateTime())
+                .param("priorEnd",prior.atTime(end).atZone(ZONE).toOffsetDateTime())
+                .query(rs -> {
+                    var map = rs.getBoolean(2) ? current : baseline;
+                    map.put(rs.getObject(1,UUID.class),period(rs.getObject(3,UUID.class),
+                        rs.getTimestamp(4).toInstant(),rs.getBoolean(5),rs.getString(6)));
+                });
+        }
+        var rows = new ArrayList<Row>();
+        for (var location : stores) {
+            var a = current.get(location.id());
+            var b = baseline.get(location.id());
+            var diff = comparable(a) && comparable(b) ?
+                yuan(fen(a.amounts().net()).subtract(fen(b.amounts().net()))) : null;
+            rows.add(new Row(location,a,b,diff));
+        }
+        rows.sort(Comparator.comparing(r -> r.difference()==null ? null : fen(r.difference()).abs(),
+            Comparator.nullsLast(Comparator.reverseOrder())));
+        var matched = rows.stream().filter(r -> r.difference()!=null).toList();
+        var now = matched.stream().map(Row::current).toList();
+        var then = matched.stream().map(Row::baseline).toList();
+        var a = now.isEmpty() ? null : total(now);
+        var b = then.isEmpty() ? null : total(then);
+        var change = a == null ? null : fen(a.net()).subtract(fen(b.net()));
+        var percent = b == null || fen(b.net()).signum()<=0 ? null :
+            new BigDecimal(change).movePointRight(2).divide(new BigDecimal(fen(b.net())),2,RoundingMode.HALF_UP);
+        return new Report(UUID.randomUUID(),Instant.now(),DEFINITION,"CNY",ZONE.getId(),day,prior,
+            source,start,end,allowed,rows,matched.size(),a,b,change==null ? null : yuan(change),
+            percent==null ? null : percent.toPlainString(),
+            a==null ? List.of() : trend(now), b==null ? List.of() : trend(then));
+    }
+}
