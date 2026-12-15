@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope } from './api'
+import TaskBoard from './TaskBoard.vue'
 import FollowUp from './FollowUp.vue'
 import DeclineHistory from './DeclineHistory.vue'
 import { conclusions, progress, money, windowLabel, stamp, status, type Report, type Row } from './report'
@@ -11,6 +12,7 @@ import Trend from './Trend.vue'
 
 const { scope } = defineProps<{ scope: Scope }>()
 const emit = defineEmits<{ expired: [] }>()
+const board = ref<InstanceType<typeof TaskBoard>>()
 const report = shallowRef<Report>()
 const selected = shallowRef<Row>()
 const decline = shallowRef<Row>()
@@ -27,9 +29,10 @@ const guide = ref(false)
 const exporting = ref(false)
 let pending: AbortController | undefined
 
-function updateStatus(status:string, owner:string|null) {
-  if (decline.value?.alert && report.value) {
-    Object.assign(decline.value.alert, {status,owner})
+function updateStatus(id:string,status:string, owner:string|null) {
+  const alert = report.value?.rows.find(row=>row.alert?.id===id)?.alert
+  if (alert && report.value) {
+    Object.assign(alert, {status,owner})
     report.value = {...report.value,rows:report.value.rows.slice()}
   }
 }
@@ -110,6 +113,7 @@ onUnmounted(() => {
       <button class="switch export" v-if="report?.canExport" @click="download" :disabled="exporting">导出 CSV</button>
       <button class="filter-toggle" :aria-expanded="filters" @click="filters = !filters">筛选</button>
     </header>
+    <TaskBoard ref="board" :scope="scope" @expired="emit('expired')" @updated="updateStatus"/>
     <form class="controls" :class="{ expanded: filters }" @submit.prevent="refresh">
       <label>营业日<input type="date" v-model="day"></label>
       <label>门店<select v-model="store">
@@ -196,7 +200,7 @@ onUnmounted(() => {
                    :key="report.trace" :company="scope.company" :report="report" @expired="emit('expired')"/>
       <DeclineHistory v-if="decline?.alert" :alert="decline.alert" :row="decline" :report="report"
                       :company="scope.company" @close="decline=undefined" @expired="emit('expired')"
-                      @updated="updateStatus" @refresh="decline=undefined; refresh()"/>
+                      @updated="(s,o)=>{updateStatus(decline!.alert!.id,s,o);board?.refresh()}" @refresh="decline=undefined; refresh()"/>
       <Investigation v-if="selected" :row="selected" :report="report" :company="scope.company"
                      @close="selected = undefined" @expired="emit('expired')"/>
       <details>

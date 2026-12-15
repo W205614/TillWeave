@@ -68,7 +68,7 @@ export function clockLabel(seconds: number) {
   return new Date(seconds * 1000).toISOString().slice(11,seconds % 60 ? 19 : 16)
 }
 
-export function windowLabel({start,end}: Report) {
+export function windowLabel({start,end}: Pick<Report,'start'|'end'>) {
   return clockLabel(clockSeconds(start)) + '–' + clockLabel(clockSeconds(end) || 86400)
 }
 

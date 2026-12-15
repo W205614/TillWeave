@@ -10,7 +10,7 @@ interface Evidence {
   net:string|null; priorNet:string|null; priorOrders:number|null; definition:number
   latestRevision:number; latestConclusion:string
 }
-const { company, row, report, alert } = defineProps<{company:string; row:Row; report:Report; alert:Alert}>()
+const { company, row, report, alert } = defineProps<{company:string; row:Pick<Row,'store'>; report:Pick<Report,'day'|'baselineDay'|'start'|'end'|'source'>; alert:Alert}>()
 const emit = defineEmits<{ close:[]; expired:[]; refresh:[]; updated:[status:string,owner:string|null] }>()
 const dialog = ref<HTMLDialogElement>()
 const controller = new AbortController()
