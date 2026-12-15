@@ -25,7 +25,8 @@ def respond(payload):
         # Return a plausible but insufficient citation for the unfocused counterexample.
         if request["question"].startswith("缺货前就开始掉了吗") and "coverage.0.focus" not in request["evidence"]:
             refs = ["compare.0.net"]
-        verdict = {"check": "orders", "refs": refs}
+        check = "stock_log" if request["question"].startswith("全是缺货") else "orders"
+        verdict = {"check": check, "refs": refs}
         return {"type": "message", "content": [{"type": "output_text", "text": json.dumps(verdict)}]}
     return {"type": "function_call", "name": name, "arguments": json.dumps({"position": position}),
             "call_id": f"call_{len(calls)}"}

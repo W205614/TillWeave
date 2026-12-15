@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 
-async function enterFocus(page) {
+async function enterSource(page, source='focus') {
   await page.goto('/')
   await page.getByLabel('账号').fill('viewer')
   await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
@@ -11,14 +11,14 @@ async function enterFocus(page) {
   await page.getByRole('button',{name:'选择已发布时段'}).click()
   const windows = page.getByRole('dialog')
   await windows.getByRole('button',{name:'查全部日期'}).click()
-  await windows.getByRole('button',{name:/focus.*2026-12-08.*18:00–20:00/}).click()
-  await expect(page.locator('.summary')).toContainText('北京时间 · focus')
+  await windows.getByRole('button',{name:new RegExp(source+'.*2026-12-08.*18:00–20:00')}).click()
+  await expect(page.locator('.summary')).toContainText('北京时间 · '+source)
   return windows
 }
 
 test('补齐后两店同名商品与跨日退款的调查证据', async ({page}) => {
   test.setTimeout(60000)
-  const windows = await enterFocus(page)
+  const windows = await enterSource(page)
   await expect(page.getByText('可比门店 2/2')).toBeVisible()
 
   const ready = page.waitForResponse(r => r.url().endsWith('/answer') && r.status()===200)
@@ -79,6 +79,7 @@ test('补齐后两店同名商品与跨日退款的调查证据', async ({page})
     await expect(store.locator('.answer')).not.toContainText('缺货影响')
     if (shop==='A') {
       await expect(store.locator('.answer')).toContainText('2026-12-08 退款，原支付 2026-12-07')
+      await expect(store.locator('.answer')).toContainText('按退款成功时间核对原交易和退款记录')
       const prior = store.getByRole('button',{name:/上周全店退款成功日/})
       await expect(prior).toContainText('2026-12-01 退款，原支付 2026-12-01')
       await prior.click()
@@ -87,6 +88,8 @@ test('补齐后两店同名商品与跨日退款的调查证据', async ({page})
       await expect(drawer.getByRole('button',{name:'上周',exact:true})).toHaveAttribute('aria-pressed','true')
       await drawer.getByRole('button',{name:'返回调查'}).click()
     } else {
+      await expect(store.locator('.answer')).toContainText('两期均无成功退款，无需比对原支付日')
+      await expect(store.locator('.answer')).not.toContainText('下一步')
       await expect(store.getByRole('button',{name:/本期全店成功退款/})).toContainText('0 笔')
       await store.getByRole('button',{name:'继续追问'}).click()
       await store.getByRole('button',{name:'缺货前就开始掉了吗？'}).click()
@@ -121,8 +124,23 @@ test('补齐后两店同名商品与跨日退款的调查证据', async ({page})
   await expect(original.locator('.proof .review')).toContainText('原证据')
 })
 
+test('补齐后整店支付不变且退款增加，优先核实退款并保留模型原建议', async ({page}) => {
+  await enterSource(page,'refund')
+  await page.getByRole('button',{name:'A 店',exact:true}).click()
+  const store = page.getByRole('dialog').first()
+  await store.getByRole('button',{name:'核对我的判断'}).click()
+  const response = page.waitForResponse(r => r.url().endsWith('/answer') && r.status()===200)
+  await store.getByRole('button',{name:'全是缺货造成的吗？'}).click()
+  const {trace,nextCheck} = await (await response).json()
+  expect(trace.check).toBe('stock_log')
+  expect(nextCheck).toBe('refund_records')
+  await expect(store.locator('.answer')).toContainText('按退款成功时间核对原交易和退款记录')
+  await expect(store.locator('.answer')).toContainText('无法据此确认缺货影响')
+  await expect(store.locator('.answer')).not.toContainText('对照库存变动')
+})
+
 test('补齐后调查执行前和请求在途的取消互斥', async ({page}) => {
-  await enterFocus(page)
+  await enterSource(page)
 
   async function cancel() {
     const response = page.waitForResponse(r=>r.url().endsWith('/answer/cancel'))

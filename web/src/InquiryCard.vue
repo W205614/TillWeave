@@ -8,8 +8,8 @@ import { type EvidenceTarget, clockLabel, clockSeconds, windowLabel, stamp, type
 type Segment = {start:number; end:number; state:string; change:string; current:string; baseline:string}
 type Fact = {label:string; value:string; observation:string|null; sku:string|null; segment:Segment|null}
 type Card = {
-  id:string; facts:Record<string,Fact>
-  trace:{status:string; question:string|null; refs:string[]; check:string|null; requests:number}
+  id:string; facts:Record<string,Fact>; nextCheck:string|null
+  trace:{status:string; question:string|null; refs:string[]; requests:number}
 }
 const { company, report, row, selection } = defineProps<{
   company:string; report:Report; row?:Row; selection?:{sku:string; from?:number; until?:number}
@@ -62,7 +62,9 @@ const shortage = computed(() => {
   if (!before) return
   return {before, during:segments[index]}
 })
+const noRefundDates = computed(() => card.value?.trace.question==='refund' && card.value.nextCheck==='none')
 const comparison = computed(() => {
+  if (noRefundDates.value) return '两期均无成功退款，无需比对原支付日。'
   if (card.value?.trace.question === 'refund') {
     return '退款按成功日计入净销售。请分别核对两期退款日期和原支付日期。'
   }
@@ -237,7 +239,7 @@ onUnmounted(() => controller.abort())
           <p v-else-if="facts['transactions.0.segment_1']">仅凭库存和销量不能确定原因，请对照各时段的变化。</p>
         </template>
         <p>{{ comparison }}</p>
-        <p>下一步 · {{ checks[card.trace.check ?? 'none'] }}</p>
+        <p v-if="card.nextCheck && !noRefundDates">下一步 · {{ checks[card.nextCheck] }}</p>
       </template>
       <small>点击事实重新核对权限和版本 · {{ report.day }} 对比 {{ report.baselineDay }}</small>
       <div v-for="key in links" :key="key">
