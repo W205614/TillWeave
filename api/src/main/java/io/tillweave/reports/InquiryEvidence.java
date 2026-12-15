@@ -15,7 +15,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/companies/{company}/inquiries/{id}/evidence")
 class InquiryEvidence {
     enum Tool { coverage, compare, breakdown, transactions, review }
-    record Fact(String key, String label, String value, UUID observation) {
+    record Fact(String key, String label, String value, UUID observation, String sku, Investigation.Segment segment) {
+        Fact(String key, String label, String value, UUID observation) { this(key,label,value,observation,null,null); }
         Fact(String key, String label, String value) { this(key,label,value,null); }
     }
     record Evidence(UUID inquiry, Tool tool, int position, InquiryFrames.Scope scope, List<Fact> facts) {}
@@ -41,12 +42,19 @@ class InquiryEvidence {
         if (inquiry.state().equals("expired") || (tool!=Tool.coverage && !inquiry.state().equals("ready"))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
+        var selection = s.selection();
         var rows = s.locations();
         var focus = position==0 ? rows : List.of(rows.get(position-1));
         var facts = new ArrayList<Fact>();
         switch (tool) {
             case coverage -> {
                 facts.add(new Fact("eligible","可比门店",focus.stream().filter(Location::comparable).count()+"/"+focus.size()));
+                if (selection!=null) {
+                    String range = selection.from()==null ? "全时段" :
+                        "两期起点后 "+selection.from()+"–"+selection.until()+" 秒";
+                    facts.add(new Fact("focus","已选商品 "+selection.sku(),"商品实付为全时段，商品销量限"+range+
+                        "。支付、净销售及退款均为全店全时段。"));
+                }
                 for (var row : focus) {
                     if (!row.comparable()) {
                         facts.add(new Fact("gap_"+facts.size(),row.code()+" 数据状态",
@@ -62,13 +70,20 @@ class InquiryEvidence {
                             change(row.current().amounts().net(),row.baseline().amounts().net())));
                     }
                 } else {
-                    var result = investigation(company,focus.getFirst(),user,session);
+                    var result = investigation(company,focus.getFirst(),selection,user,session);
+                    if (selection!=null) {
+                        var product = result.products().stream().filter(p -> p.sku().equals(selection.sku()))
+                            .findFirst().orElseThrow();
+                        facts.add(new Fact("selected",product.label()+" · "+product.sku()+" 全时段实付变化（元）",
+                            product.change(),null,product.sku(),null));
+                        break;
+                    }
                     facts.add(new Fact("pending","未分配成交额变化（元）",
                         change(result.pending(),result.baselinePending())));
                     var products = result.products();
                     for (int i=0;i<Math.min(products.size(),10);i++) {
                         var p = products.get(i);
-                        facts.add(new Fact("item_"+(i+1),p.label()+" 成交额变化（元）",p.change()));
+                        facts.add(new Fact("item_"+(i+1),p.label()+" · "+p.sku()+" 实付变化（元）",p.change(),null,p.sku(),null));
                     }
                     if (products.isEmpty()) facts.add(new Fact("no_items","商品贡献","无可分配商品或商品行缺失"));
                     if (products.size()>10) {
@@ -81,7 +96,7 @@ class InquiryEvidence {
             case transactions, review -> {
                 if (focus.size()!=1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
                 var row = focus.getFirst();
-                if (tool==Tool.transactions) transactions(company,row,user,session,facts);
+                if (tool==Tool.transactions) transactions(company,row,selection,user,session,facts);
                 else review(company,row,user,session,facts);
             }
         }
@@ -119,16 +134,17 @@ class InquiryEvidence {
             Objects.toString(then.ticket(),"不可用")+" → "+Objects.toString(now.ticket(),"不可用")));
     }
 
-    private Investigation.InvestigationResult investigation(UUID company, Location row, Principal user,
-                                                           HttpSession session) {
+    private Investigation.InvestigationResult investigation(UUID company, Location row, InquiryFrames.Selection selection,
+                                                           Principal user, HttpSession session) {
         var result = investigation.investigate(company,row.store(),row.current().version(),
-            row.baseline().version(),null,user,session);
+            row.baseline().version(),selection,user,session);
         if (result.stale()) throw new ResponseStatusException(HttpStatus.CONFLICT);
         return result;
     }
 
-    private void transactions(UUID company, Location row, Principal user, HttpSession session, List<Fact> facts) {
-        var result = investigation(company,row,user,session);
+    private void transactions(UUID company, Location row, InquiryFrames.Selection selection, Principal user,
+                              HttpSession session, List<Fact> facts) {
+        var result = investigation(company,row,selection,user,session);
         db.sql("""
             select (occurred_at at time zone 'Asia/Shanghai')::date refund_day,
                    (sale_at at time zone 'Asia/Shanghai')::date sale_day,
@@ -136,17 +152,19 @@ class InquiryEvidence {
             from tw.version_event where version_id=? and kind='refund' and in_window
             group by 1,2 order by 1,2
             """).param(row.current().version()).query(rs -> {
-                facts.add(new Fact("refund_day_"+(facts.size()+1),"退款成功日与原支付日",
+                facts.add(new Fact("refund_day_"+(facts.size()+1),"全店全时段退款成功日与原支付日",
                     rs.getString(1)+" 退款，原支付 "+Objects.toString(rs.getString(2),"待核")
                     +"，"+rs.getLong(3)+" 笔，"+Overview.yuan(rs.getBigDecimal(4).toBigIntegerExact())+" 元"));
             });
-        if (facts.isEmpty()) facts.add(new Fact("no_refunds","本期成功退款","0 笔"));
-        if (result.gap()!=null) facts.add(new Fact("stock_gap","库存证据缺口",result.gap()));
+        if (facts.isEmpty()) facts.add(new Fact("no_refunds","全店本期成功退款","0 笔"));
+        String product = result.selected()==null ? "" : result.selected()+" · ";
+        if (result.gap()!=null) facts.add(new Fact("stock_gap",product+"库存证据缺口",result.gap(),
+            null,result.selected(),null));
         int index = 0;
         for (var part : result.segments()) {
-            facts.add(new Fact("segment_"+(++index),"首位商品分时销量变化（件）",
+            facts.add(new Fact("segment_"+(++index),product+"分时销量变化（件）",
                 "起点后 "+part.start()+"–"+part.end()+" 秒，"+part.state()+"，上周 "+part.baseline()
-                +" → 本期 "+part.current()+"，变化 "+part.change()));
+                +" → 本期 "+part.current()+"，变化 "+part.change(),null,result.selected(),part));
         }
     }
 

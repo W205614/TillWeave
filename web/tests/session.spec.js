@@ -3,6 +3,35 @@ import { readFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 
+async function focusInquiry(page,dialog) {
+  const card = dialog.locator('.inquiry')
+  await dialog.locator('button.product').nth(1).click()
+  await expect(card).toContainText('OTHER · 全时段')
+  await expect(card.locator('.answer')).toHaveCount(0)
+  await dialog.getByLabel('局部起点').fill('18:30:00')
+  await dialog.getByLabel('局部终点').fill('19:10:00')
+  await dialog.getByRole('button',{name:'查看所选区间'}).click()
+  await expect(card).toContainText('OTHER · 18:30–19:10')
+  const opened = page.waitForResponse(r=>r.url().endsWith('/inquiries') && r.status()===201)
+  await card.getByRole('button',{name:'解释这次变化'}).click()
+  const {scope,id} = await (await opened).json()
+  expect(scope.selection).toEqual({sku:'OTHER',from:1800,until:4200})
+  await expect(card.locator('.answer')).toContainText('未配置模型')
+  const facts = await page.evaluate(async id => {
+    const url = '/api/companies/a0000000-0000-0000-0000-000000000001/inquiries/'+id+'/evidence/transactions'
+    return (await (await fetch(url)).json()).facts
+  },id)
+  expect(facts.filter(f=>f.segment)).toMatchObject([{sku:'OTHER',segment:{
+    start:1800,end:4200,state:'未知',current:'34',baseline:'40',change:'-6'
+  }}])
+  await card.getByRole('button',{name:'继续追问'}).click()
+  await card.getByRole('button',{name:'缺货前就开始掉了吗？'}).click()
+  await expect(card.locator('.answer')).toContainText('缺货前就开始掉了吗')
+  await dialog.getByRole('button',{name:'恢复整店调查'}).click()
+  await expect(card).toContainText('整店')
+  await expect(card.locator('.answer')).toHaveCount(0)
+}
+
 for (const width of [1440, 1024, 768, 390, 360]) {
   test(`会话与门店范围 ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
@@ -91,6 +120,7 @@ for (const width of [1440, 1024, 768, 390, 360]) {
       await dialog.getByRole('button',{name:'把退款影响扣掉，还差多少？'}).click()
       await expect(dialog.locator('.answer')).toContainText('把退款影响扣掉')
       await expect(dialog.locator('.answer')).toContainText('模型请求 0 次')
+      await focusInquiry(page,dialog)
     }
     await dialog.getByRole('button', { name:'返回总览' }).click()
     await expect(dialog).toHaveCount(0)

@@ -744,6 +744,7 @@ class SessionTest {
             assertEquals(201,send(inquiries,follow,csrf()).statusCode());
             var storeA = a.get(0).get("id").asString();
             var storeB = a.get(1).get("id").asString();
+            focusedInquiry(inquiries,open,follow,storeA,storeB);
             assertEquals(409,send(inquiries,follow.replace(storeA,storeB),csrf()).statusCode());
             var gap = json.readTree(send(inquiries,open.replace(storeA,storeB),csrf()).body());
             assertEquals("gap",gap.get("state").asString());
@@ -933,4 +934,44 @@ class SessionTest {
             assertEquals(401, send("login", form, csrf()).statusCode());
         }
     }
+
+    private void focusedInquiry(String inquiries, String open, String follow, String storeA, String storeB) throws Exception {
+        var json = new JsonMapper();
+        String focus = "\"selection\":{\"sku\":\"OTHER\",\"from\":1800,\"until\":4200},";
+        String selected = open.replace("{","{"+focus);
+        var response = send(inquiries,selected,csrf());
+        assertEquals(201,response.statusCode(),response.body());
+        var inquiry = json.readTree(response.body());
+        String path = inquiries+"/"+inquiry.get("id").asString()+"/evidence/";
+        var sales = send(path+"transactions",null,null).body();
+        assertTrue(sales.contains("未知，上周 40 → 本期 34，变化 -6"),sales);
+        assertTrue(sales.contains("OTHER") && sales.contains("stock_gap") && !sales.contains("segment_2"));
+        assertTrue(sales.contains("原支付 2026-12-07"));
+        var amount = send(path+"breakdown",null,null).body();
+        assertTrue(amount.contains("-120.00") && !amount.contains("-480.00"),amount);
+        var selection = inquiry.get("scope").get("selection");
+        assertEquals("OTHER",selection.get("sku").asString());
+        assertEquals(1800,selection.get("from").asInt());
+        assertEquals(4200,selection.get("until").asInt());
+        String same = selected.replaceFirst("\\{","{\"previous\":\""+inquiry.get("id").asString()+"\",");
+        assertEquals(201,send(inquiries,same,csrf()).statusCode());
+        assertEquals(409,send(inquiries,same.replace("OTHER","RICE"),csrf()).statusCode());
+        assertEquals(409,send(inquiries,same.replace(":1800",":1801"),csrf()).statusCode());
+        assertEquals(409,send(inquiries,follow.replace("{","{"+focus),csrf()).statusCode());
+        assertEquals(404,send(inquiries,selected.replace("OTHER","unknown"),csrf()).statusCode());
+        assertEquals(409,send(inquiries,selected.replace(storeA,storeB),csrf()).statusCode());
+        assertEquals(400,send(inquiries,selected.replace(",\"store\":\""+storeA+"\"",""),csrf()).statusCode());
+        for (String invalid : java.util.List.of("-1","0.5","4200","4201")) {
+            assertEquals(400,send(inquiries,selected.replace(":1800",":"+invalid),csrf()).statusCode());
+        }
+        assertEquals(400,send(inquiries,selected.replace(":4200",":7201"),csrf()).statusCode());
+        var sliced = json.readTree(send(inquiries,selected.replace("OTHER","RICE")
+            .replace(":1800",":1799").replace(":4200",":1860"),csrf()).body());
+        String detail = inquiries+"/"+sliced.get("id").asString()+"/evidence/transactions";
+        var split = send(detail,null,null).body();
+        assertTrue(split.contains("1799–1800 秒，有货，上周 0 → 本期 0"));
+        assertTrue(split.contains("1800–1860 秒，缺货，上周 1 → 本期 0"));
+        assertEquals(400,send(inquiries,selected.replace(",\"from\":1800",""),csrf()).statusCode());
+    }
+
 }

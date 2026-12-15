@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError } from './api'
-import { windowLabel, stamp, type Report, type Row } from './report'
+import { clockLabel, clockSeconds, windowLabel, stamp, type Report, type Row } from './report'
 
-type Fact = {label:string; value:string; observation:string|null}
+type Segment = {start:number; end:number; state:string; change:string; current:string; baseline:string}
+type Fact = {label:string; value:string; observation:string|null; sku:string|null; segment:Segment|null}
 type Card = {
   id:string; facts:Record<string,Fact>
   trace:{status:string; question:string; refs:string[]; check:string|null; requests:number}
 }
-type Interval = {range:string; state:string; change:string}
-const { company, report, row, segments = [] } = defineProps<{
-  company:string; report:Report; row?:Row; segments?:Interval[]
+const { company, report, row, selection } = defineProps<{
+  company:string; report:Report; row?:Row; selection?:{sku:string; from?:number; until?:number}
 }>()
 const emit = defineEmits<{expired:[]}>()
 const endpoint = `companies/${company}/inquiries`
@@ -38,12 +38,19 @@ const pending = ref('')
 const controller = new AbortController()
 const { signal } = controller
 const locations = row ? [row] : report.rows
-const scopeTitle = row ? row.store.name : '当前筛选'
+function interval(start:number,end:number) {
+  const offset = clockSeconds(report.start)
+  return clockLabel(offset+start)+'–'+clockLabel(offset+end)
+}
+const scopeTitle = !row ? '当前筛选' : row.store.name+' · '+(!selection ? '整店' :
+  selection.sku+' · '+(selection.from===undefined ? '全时段' : interval(selection.from,selection.until!)))
 const gap = locations.some(r => r.difference === null)
 const complete = computed(() => card.value?.trace.status === 'complete')
 const facts = computed(() => card.value?.facts ?? {})
 const shortage = computed(() => {
-  if (!facts.value['transactions.0.segment_1']) return
+  const segments = Object.entries(facts.value).flatMap(([key,f]) =>
+    key.startsWith('transactions.0.segment_') && f.segment ?
+      [{...f.segment,range:interval(f.segment.start,f.segment.end)}] : [])
   const index = segments.findIndex(s => s.state==='缺货')
   if (index<1) return
   const before = segments.slice(0,index).find(s => s.state==='有货' && Number(s.change)<0)
@@ -64,15 +71,15 @@ const comparison = computed(() => {
 const links = computed(() => {
   const chosen = card.value?.trace.refs ?? []
   return Object.keys(facts.value).filter(k => chosen.includes(k) ||
-    ['compare.0.net','compare.0.paid','compare.0.refund','coverage.0.eligible'].includes(k) ||
+    ['compare.0.net','compare.0.paid','compare.0.refund','coverage.0.eligible','coverage.0.focus','breakdown.0.selected'].includes(k) ||
     /^coverage\.0\.gap_|^transactions\.0\.(segment_|stock_gap|refund_day_)|^review\.0\./.test(k))
 })
 
 function display(key:string) {
-  const part = key.match(/^transactions\.0\.segment_(\d+)$/)
-  const interval = part && segments[Number(part[1])-1]
-  const value = facts.value[key].value
-  return interval ? interval.range+' · '+value.slice(value.indexOf('，')+1) : value
+  const {segment,value} = facts.value[key]
+  if (!segment) return value
+  return interval(segment.start,segment.end)+' · '+segment.state+'，上周 '+segment.baseline+
+    ' → 本期 '+segment.current+'，变化 '+segment.change
 }
 
 async function submit<T>(path:string, body:object) {
@@ -98,7 +105,7 @@ async function ask(question:string) {
   error.value = selected.value = ''
   choices.value = false
   try {
-    const {id} = await submit<{id:string}>(endpoint,{trace:report.trace,store:row?.store.id,previous:card.value?.id})
+    const {id} = await submit<{id:string}>(endpoint,{trace:report.trace,store:row?.store.id,selection,previous:card.value?.id})
     pending.value = id
     card.value = await submit<Card>(`${endpoint}/${id}/answer`,{question,store:row?.store.id})
   } catch (e) {
@@ -156,6 +163,7 @@ onUnmounted(() => controller.abort())
       </button>
       <button v-if="pending" @click="cancel">取消调查</button>
     </div>
+    <small v-if="selection">商品实付按全时段，销量按所选区间。净销售、支付和退款均为整店全时段，不能与商品数据相加。</small>
     <div v-if="choices" class="options">
       <button v-for="key in ['shortage','before','without_refund','refund','doubt','recovery']"
               :key="key" @click="ask(key)">{{ questions[key] }}</button>

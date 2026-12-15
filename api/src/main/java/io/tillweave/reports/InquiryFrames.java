@@ -29,8 +29,9 @@ class InquiryFrames {
             return current!=null && baseline!=null && current.comparable() && baseline.comparable();
         }
     }
+    record Selection(String sku, Integer from, Integer until) {}
     record Scope(LocalDate day, LocalTime start, LocalTime end, String source, int definition,
-                 List<Location> locations) {
+                 List<Location> locations, Selection selection) {
         boolean ready() { return locations.stream().allMatch(Location::comparable); }
     }
     private record Frame(UUID company, UUID actor, Scope scope) {}
@@ -39,12 +40,12 @@ class InquiryFrames {
     synchronized void capture(UUID company, UUID actor, Overview.Report report) {
         var rows = report.rows().stream().map(r -> new Location(r.store().id(),r.store().code(),
             Period.of(r.current()),Period.of(r.baseline()),Action.of(r.alert()))).toList();
-        var scope = new Scope(report.day(),report.start(),report.end(),report.source(),report.definition(),rows);
+        var scope = new Scope(report.day(),report.start(),report.end(),report.source(),report.definition(),rows,null);
         frames.put(report.trace(),new Frame(company,actor,scope));
         if (frames.size()>5) frames.pollFirstEntry();
     }
 
-    synchronized Scope select(UUID company, UUID actor, UUID trace, UUID store) {
+    synchronized Scope select(UUID company, UUID actor, UUID trace, UUID store, Selection selection) {
         var frame = frames.get(trace);
         if (frame==null || !company.equals(frame.company()) || !actor.equals(frame.actor())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -52,6 +53,6 @@ class InquiryFrames {
         var s = frame.scope();
         var rows = s.locations().stream().filter(l -> store==null || store.equals(l.store())).toList();
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        return new Scope(s.day(),s.start(),s.end(),s.source(),s.definition(),rows);
+        return new Scope(s.day(),s.start(),s.end(),s.source(),s.definition(),rows,selection);
     }
 }
