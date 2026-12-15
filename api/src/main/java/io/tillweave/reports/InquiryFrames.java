@@ -13,13 +13,18 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 @SessionScope
 class InquiryFrames {
-    record Period(UUID version, List<String> exclusions, int received, int expected, Overview.Amounts amounts) {
+    record Period(UUID version, java.time.Instant published, List<String> exclusions, int received, int expected, Overview.Amounts amounts) {
         static Period of(Overview.Period p) {
-            return p==null ? null : new Period(p.version(),p.exclusions(),p.received(),p.expected(),p.amounts());
+            return p==null ? null : new Period(p.version(),p.published(),p.exclusions(),p.received(),p.expected(),p.amounts());
         }
         boolean comparable() { return exclusions.isEmpty(); }
     }
-    record Location(UUID store, String code, Period current, Period baseline) {
+    record Action(UUID id, int revision, String status, int version) {
+        static Action of(Overview.Alert a) {
+            return a==null ? null : new Action(a.id(),a.revision(),a.status(),a.version());
+        }
+    }
+    record Location(UUID store, String code, Period current, Period baseline, Action action) {
         boolean comparable() {
             return current!=null && baseline!=null && current.comparable() && baseline.comparable();
         }
@@ -33,7 +38,7 @@ class InquiryFrames {
 
     synchronized void capture(UUID company, UUID actor, Overview.Report report) {
         var rows = report.rows().stream().map(r -> new Location(r.store().id(),r.store().code(),
-            Period.of(r.current()),Period.of(r.baseline()))).toList();
+            Period.of(r.current()),Period.of(r.baseline()),Action.of(r.alert()))).toList();
         var scope = new Scope(report.day(),report.start(),report.end(),report.source(),report.definition(),rows);
         frames.put(report.trace(),new Frame(company,actor,scope));
         if (frames.size()>5) frames.pollFirstEntry();
