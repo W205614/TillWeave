@@ -25,7 +25,16 @@ const active = computed(() => result.value?.products.find(p => p.sku === result.
 const peak = computed(() => result.value?.segments.reduce(
   (max,s) => Math.max(max,Number(s.current),Number(s.baseline)),1) ?? 1)
 const entries = shallowRef<Page>()
-const segment = shallowRef<Segment>()
+type Range = Pick<Segment,'start'|'end'>
+const segment = shallowRef<Range>()
+const requestedSku = ref<string>()
+const selection = computed(() => {
+  if (!active.value || (!requestedSku.value && !segment.value)) return
+  return {sku:active.value.sku,from:segment.value?.start,until:segment.value?.end}
+})
+const from = ref(report.start)
+const until = ref(report.end)
+const invalid = ref(false)
 const labels = { line: '商品行', payment: '全店支付', refund: '全店退款', inventory: '库存时点' }
 type Kind = keyof typeof labels
 const kind = ref<Kind>('payment')
@@ -56,6 +65,7 @@ async function fetchData<T>(path: string, query: URLSearchParams) {
 
 async function investigate(sku?: string) {
   const query = new URLSearchParams(pair)
+  requestedSku.value = sku
   if (sku) query.set('sku',sku)
   result.value = undefined
   entries.value = undefined
@@ -65,9 +75,14 @@ async function investigate(sku?: string) {
   await load(data.segments.length ? 'line' : 'payment',false)
 }
 
-async function load(type: Kind, baseline: boolean, range?: Segment, index = 0) {
+async function load(type: Kind, baseline: boolean, range?: Range, index = 0) {
   const query = new URLSearchParams(pair)
   kind.value = type
+  if (range!==segment.value) {
+    from.value = range ? time(range.start) : report.start
+    until.value = range ? time(range.end).replace('次日 ','') : report.end
+    invalid.value = false
+  }
   segment.value = range
   prior.value = baseline
   page.value = index
@@ -88,6 +103,17 @@ function time(seconds: number) {
   return clockLabel(clockSeconds(report.start) + seconds)
 }
 
+function selectRange() {
+  const start = clockSeconds(report.start)
+  const a = clockSeconds(from.value)
+  const b = clockSeconds(until.value) || 86400
+  if (a<start || a>=b || b>(clockSeconds(report.end)||86400)) {
+    invalid.value = true
+    return
+  }
+  load('line',false,{start:a-start,end:b-start})
+}
+
 onMounted(() => {
   dialog.value?.showModal()
   investigate()
@@ -103,7 +129,7 @@ onUnmounted(() => pending?.abort())
     </header>
     <div class="content">
       <small>{{ report.day }} 对比 {{ report.baselineDay }} · {{ windowLabel(report) }} · 北京时间 · {{ report.source }}</small>
-      <p v-if="error" role="alert">{{ error }} <button @click="investigate(result?.selected ?? undefined)">重试</button></p>
+      <p v-if="error" role="alert">{{ error }} <button @click="result ? load(kind,prior,segment,page) : investigate(requestedSku)">重试</button></p>
       <p v-else-if="!result" aria-live="polite">正在读取两期证据…</p>
       <template v-if="result">
         <p class="gap" v-if="result.stale || entries?.stale">已有新输入，以下为原版本证据。请返回总览刷新。</p>
@@ -114,12 +140,11 @@ onUnmounted(() => pending?.abort())
           <div>退款变化<strong>{{ money(result.refundChange) }}</strong></div>
         </div>
         <InquiryCard v-if="!result.stale && !entries?.stale" :company="company" :report="report" :row="row"
-                     :segments="result.products[0]?.sku===result.selected ? result.segments.map(s=>({
-                       range:time(s.start)+'–'+time(s.end),state:s.state,change:s.change
-                     })) : []"
+                     :key="JSON.stringify(selection)" :selection="selection"
                      @expired="emit('expired')"/>
         <article class="panel">
           <h3>商品实付贡献</h3>
+          <button v-if="selection" @click="investigate()">恢复整店调查</button>
           <small>仅拆分支付，退款未分配到商品。待核金额本期 {{ money(result.pending) }}，上周 {{ money(result.baselinePending) }}。</small>
           <button class="product" v-for="item in result.products" :key="item.sku"
                   :aria-pressed="item.sku === result.selected" @click="investigate(item.sku)">
@@ -133,12 +158,18 @@ onUnmounted(() => pending?.abort())
           <h3>{{ active?.label || active?.sku }} 分时销量与本期库存</h3>
           <p v-if="result.gap" class="gap">{{ result.gap }}</p>
           <template v-if="result.segments.length">
+            <form class="buttons" @submit.prevent="selectRange">
+              <label>局部起点 <input type="time" v-model="from" step="1" required></label>
+              <label>局部终点 <input type="time" v-model="until" step="1" required></label>
+              <button>查看所选区间</button>
+            </form>
+            <p v-if="invalid" class="gap" role="alert">请选择 {{ windowLabel(report) }} 内的有效时段。</p>
             <small>区间销量（份） · 同期差额不能直接归因于缺货。</small>
             <div class="keys"><span>本期</span><span>上周</span></div>
             <div class="band">
               <button v-for="s in result.segments" :key="s.start" :style="{flexGrow:s.end-s.start}"
                       :aria-label="`查看 ${time(s.start)} 至 ${time(s.end)} 的商品行`"
-                      :aria-pressed="s === segment" @click="load('line',false,s)">
+                      :aria-pressed="s.start===segment?.start && s.end===segment.end" @click="load('line',false,s)">
                 <span class="bars">
                   <i :style="{height:Number(s.current)*100/peak+'%'}"></i>
                   <i :style="{height:Number(s.baseline)*100/peak+'%'}"></i>
@@ -148,7 +179,7 @@ onUnmounted(() => pending?.abort())
             </div>
             <div class="slice titles"><span>时段</span><span>库存</span><span>本期</span><span>上周</span><span>差额</span></div>
             <button class="slice" v-for="s in result.segments" :key="s.start" @click="load('line',false,s)"
-                    :aria-pressed="s === segment">
+                    :aria-pressed="s.start===segment?.start && s.end===segment.end">
               <span>{{ time(s.start) }}–{{ time(s.end) }}</span>
               <span>{{ s.state }}</span><span>{{ s.current }}</span><span>{{ s.baseline }}</span>
               <b :class="{loss:Number(s.change)<0}">{{ s.change }}</b>
@@ -211,6 +242,7 @@ button:disabled { cursor:default }
 button[aria-pressed=true] { background:#514ee3; color:white }
 .impact,.band,.buttons { display:flex; gap:10px; margin:14px 0; align-items:center }
 .buttons { flex-wrap:wrap }
+.buttons input { font:inherit; padding:6px; border:1px solid #ccd1dc; border-radius:6px }
 .impact div { flex:1; padding:10px; font-size:14px; min-width:0 }
 .impact strong { display:block; font-size:26px }
 .product,.slice { display:grid; gap:6px; width:100%; padding:12px; font-weight:400; text-align:left;

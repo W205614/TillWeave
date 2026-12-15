@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @RestController
@@ -20,16 +21,34 @@ class Inquiries {
     private final JdbcClient db;
     private final TenantAccess access;
     private final InquiryFrames frames;
+    private final Investigation investigation;
     private final JsonMapper json;
 
-    Inquiries(JdbcClient db, TenantAccess access, InquiryFrames frames, JsonMapper json) {
+    Inquiries(JdbcClient db, TenantAccess access, InquiryFrames frames, Investigation investigation, JsonMapper json) {
         this.db = db;
         this.access = access;
         this.frames = frames;
+        this.investigation = investigation;
         this.json = json;
     }
 
-    record Start(UUID trace, UUID store, UUID previous) {}
+    record Start(UUID trace, UUID store, UUID previous, JsonNode selection) {
+        InquiryFrames.Selection target() {
+            if (selection==null || selection.isNull()) return null;
+            if (store==null || !selection.path("sku").isString()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
+            return new InquiryFrames.Selection(selection.get("sku").asString(),
+                offset(selection.get("from")),offset(selection.get("until")));
+        }
+
+        // Binding as Integer would silently truncate fractional seconds.
+        private Integer offset(JsonNode n) {
+            if (n==null || n.isNull()) return null;
+            if (!n.isInt()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            return n.intValue();
+        }
+    }
     record Inquiry(UUID id, Instant opened, Scope scope, String state) {}
     private record Saved(UUID id, Instant opened, Scope scope) {}
 
@@ -88,12 +107,16 @@ class Inquiries {
     Inquiry open(@PathVariable UUID company, Principal user, HttpSession session, @RequestBody Start start) {
         var actor = member(company,user,session);
         if (start.trace()==null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        var scope = frames.select(company,actor.id(),start.trace(),start.store());
+        var scope = frames.select(company,actor.id(),start.trace(),start.store(),start.target());
         if (start.previous()!=null && !saved(start.previous(),actor.id()).scope().equals(scope)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
         var state = state(actor,scope);
         if (state.equals("expired")) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        if (scope.selection()!=null) {
+            if (!scope.ready()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            investigation.validate(company,scope.locations().getFirst(),scope.selection(),user,session);
+        }
         var inquiry = db.sql("""
             insert into tw.inquiry(tenant_id,actor_id,previous_id,scope)
             values(tw.current_tenant(),?,?,?::jsonb) returning inquiry_id,opened_at

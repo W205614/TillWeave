@@ -32,11 +32,31 @@ class Investigation {
                                String baselinePending, List<Product> products, String selected,
                                List<Segment> segments, String gap) {}
 
+    void validate(UUID company, InquiryFrames.Location row, InquiryFrames.Selection selection,
+                  Principal user, HttpSession session) {
+        var pair = publications.read(company,row.store(),row.current().version(),row.baseline().version(),user,session);
+        if (pair.current().stale()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        var from = selection.from();
+        var until = selection.until();
+        if ((from==null)!=(until==null) ||
+                from!=null && (from<0 || from>=until || until>pair.current().duration())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        if (products(pair).stream().noneMatch(p -> p.sku().equals(selection.sku()))) throw missing();
+    }
+
     @GetMapping("/investigation")
     @Transactional
     InvestigationResult investigate(@PathVariable UUID company, @PathVariable UUID store,
                                     @RequestParam UUID current, @RequestParam UUID baseline,
                                     @RequestParam(required=false) String sku, Principal user, HttpSession session) {
+        var selection = sku==null ? null : new InquiryFrames.Selection(sku,null,null);
+        return investigate(company,store,current,baseline,selection,user,session);
+    }
+
+    InvestigationResult investigate(UUID company, UUID store, UUID current, UUID baseline,
+                                    InquiryFrames.Selection selection, Principal user, HttpSession session) {
+        String sku = selection==null ? null : selection.sku();
         var pair = publications.read(company,store,current,baseline,user,session);
         var now = pair.current();
         var then = pair.baseline();
@@ -44,7 +64,7 @@ class Investigation {
         if (sku != null && products.stream().noneMatch(p -> p.sku().equals(sku))) throw missing();
         var selected = sku == null && !products.isEmpty() ? products.getFirst().sku() : sku;
         var timeline = selected == null ? new Timeline(List.of(),"商品行缺失或没有可分配商品") :
-            timeline(pair,selected);
+            timeline(pair,selected,selection==null ? null : selection.from(),selection==null ? null : selection.until());
         return new InvestigationResult(now.stale() || then.stale(), change(pair,"paid_fen"),
             change(pair,"refund_fen"),pending(now),pending(then),products,selected,timeline.segments(),timeline.gap());
     }
@@ -98,7 +118,7 @@ class Investigation {
 
     record Timeline(List<Segment> segments, String gap) {}
 
-    private Timeline timeline(Pair pair, String sku) {
+    private Timeline timeline(Pair pair, String sku, Integer from, Integer until) {
         var a = pair.current();
         var b = pair.baseline();
         var stock = new TreeMap<Integer,String>();
@@ -133,7 +153,10 @@ class Investigation {
                 });
             if (!stock.containsValue("未知")) gap = null;
         }
+        // Add the same cut points to both weeks; inherit stock from the last known change.
+        if (from!=null) stock.put(from,stock.floorEntry(from).getValue());
         var points = new TreeMap<>(stock);
+        if (until!=null) points.put(until,"");
         points.put(a.duration(),"");
         var segments = new ArrayList<Segment>();
         var current = counts(a,sku,points);
@@ -141,6 +164,7 @@ class Investigation {
         if (current == null || baseline == null) return new Timeline(List.of(),"多笔支付时刻不同，无法拆分商品时段");
         for (var entry : stock.entrySet()) {
             var start = entry.getKey();
+            if (from!=null && (start<from || start>=until)) continue;
             var now = current.getOrDefault(start,BigInteger.ZERO);
             var then = baseline.getOrDefault(start,BigInteger.ZERO);
             segments.add(new Segment(start,points.higherKey(start),entry.getValue(),
