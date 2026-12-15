@@ -75,6 +75,64 @@ def configure():
         """, (TENANT,))
 
 
+def period_examples():
+    with psycopg.connect(user="tw_migrate") as db:
+        db.execute("""
+            INSERT INTO tw.region(tenant_id,code,name)
+            VALUES (%s,'CROSS','跨月区'),(%s,'PAIR','双店区')
+        """, (TENANT,TENANT))
+        db.execute("""
+            INSERT INTO tw.store(tenant_id,region_id,code,name,statistics_start)
+            SELECT tenant_id,region_id,shop,'周期店'||shop,starts
+            FROM tw.region JOIN (VALUES ('CROSS','P1',DATE '2026-11-01'),('PAIR','P2','2026-12-08'),
+                ('PAIR','P3','2026-12-08')) sample(code,shop,starts) USING(code)
+            WHERE tenant_id=%s
+        """, (TENANT,))
+        db.execute("""
+            INSERT INTO tw.account(login,password_hash)
+            VALUES ('period_reader','disabled'),('period_manager','disabled')
+        """)
+        db.execute("""
+            INSERT INTO tw.member(tenant_id,account_id,role,can_export,can_publish_targets)
+            SELECT %s,account_id,CASE login WHEN 'period_reader' THEN 'HQ' ELSE 'MANAGER' END,
+                   login='period_reader',login='period_reader'
+            FROM tw.account WHERE login IN ('period_reader','period_manager')
+        """, (TENANT,))
+        db.execute("""
+            INSERT INTO tw.store_grant
+            SELECT tenant_id,account_id,store_id FROM tw.store CROSS JOIN tw.account
+            WHERE tenant_id=%s AND ((login='period_reader' AND code IN ('P1','P2','P3'))
+                OR (login='period_manager' AND code='P2'))
+        """, (TENANT,))
+        db.execute("""
+            INSERT INTO tw.primary_source(tenant_id,store_id,version,effective_date,source,inventory,actor_id)
+            SELECT tenant_id,store_id,1,statistics_start,'cashier','NONE',account_id
+            FROM tw.store CROSS JOIN tw.account WHERE tenant_id=%s AND code IN ('P1','P2','P3') AND login='daily_admin'
+        """, (TENANT,))
+        db.execute("""
+            INSERT INTO tw.store_calendar(tenant_id,store_id,business_date,revision,region_id,shift_hours)
+            SELECT tenant_id,store_id,d,1,region_id,
+                CASE WHEN code='P1' AND d NOT IN ('2026-11-30','2026-12-01') THEN '{}'::tstzrange[]
+                     ELSE ARRAY[tstzrange((d+TIME '10:00') AT TIME ZONE 'Asia/Shanghai',
+                                         (d+TIME '14:00') AT TIME ZONE 'Asia/Shanghai')] END
+            FROM tw.store CROSS JOIN (SELECT DATE '2026-11-01'+n d FROM generate_series(0,60) n
+                                      UNION ALL SELECT DATE '2099-12-08') dates
+            WHERE tenant_id=%s AND code IN ('P1','P2','P3') AND d>=statistics_start
+        """, (TENANT,))
+        # Historical publications are fixture data. Only the migration role can supply published_at.
+        db.execute("""
+            INSERT INTO tw.daily_target(tenant_id,store_id,business_date,revision,amount_fen,
+                                        published_by,published_at,reason,request_id)
+            SELECT tenant_id,store_id,d,r,amount,account_id,'2026-11-01 12:00+08','示例计划',gen_random_uuid()
+            FROM tw.store JOIN (VALUES
+              ('P1',DATE '2026-11-30',1,75000),('P1','2026-11-30',2,80000),('P1','2026-12-01',1,80000),
+              ('P2','2026-12-08',1,100000),('P3','2026-12-08',1,50000),('P2','2026-12-09',1,100000),
+              ('P2','2026-12-10',1,100000),('P3','2026-12-10',1,50000),('P2','2099-12-08',1,25000)
+            ) targets(code,d,r,amount) USING(code) CROSS JOIN tw.account
+            WHERE tenant_id=%s AND login='period_reader'
+        """, (TENANT,))
+
+
 def deliver(conn, store, start, end, key, paid, refund, *, day=DAY, source="cashier", copies=1, order=None, revision=1):
     files = {}
     control = []
@@ -119,6 +177,7 @@ def recompute(conn, windows):
 
 if __name__ == "__main__":
     configure()
+    period_examples()
     with psycopg.connect(autocommit=True) as conn:
         windows = []
         for shop in ("D1","D2","D3","D4","D8","D17","D13","D14","D15","D16"):
@@ -141,5 +200,11 @@ if __name__ == "__main__":
         windows.append(deliver(conn,"D12",10,14,"morning",100000,10000))
         windows.append(deliver(conn,"D12",17,21,"evening",80000,5000))
         windows.append(deliver(conn,"D12",17,19,"double-count",0,0))
+        windows.append(deliver(conn,"P1",10,14,"monday",90000,0,day="2026-11-30"))
+        windows.append(deliver(conn,"P1",10,14,"tuesday",60000,0,day="2026-12-01"))
+        for n in (8,9,10):
+            windows.append(deliver(conn,"P2",10,14,f"pair-a{n}",90000,0,day=f"2026-12-{n:02}"))
+            if n!=10:
+                windows.append(deliver(conn,"P3",10,14,f"pair-b{n}",60000,0,day=f"2026-12-{n:02}"))
         publish(conn,TENANT,calculate(conn,TENANT,windows))
         recompute(conn,windows)
