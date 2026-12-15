@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Members from './Members.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { postJson, request, RequestError, type Store } from './api'
 
@@ -6,6 +7,7 @@ interface Entry extends Store { region: string | null; statisticsStart: string |
 const props = defineProps<{company:string}>()
 const emit = defineEmits<{ expired:[] }>()
 const path = 'companies/'+props.company+'/organization/'
+const members = ref(false)
 const kind = ref<'regions'|'stores'>('regions')
 const query = ref('')
 const page = ref(0)
@@ -80,7 +82,8 @@ onUnmounted(() => { active = false })
 </script>
 
 <template>
-  <div class="org">
+  <Members v-if="members" :company="company" @expired="emit('expired')" @back="members=false; load()"/>
+  <div v-else class="org">
     <header>
       <h2>组织管理</h2>
       <button class="switch" :disabled="busy" @click="begin('region')">新增区域</button>
@@ -110,6 +113,7 @@ onUnmounted(() => { active = false })
     </form>
     <template v-else>
       <nav aria-label="组织目录">
+        <button class="switch" :disabled="busy" @click="members=true">成员权限</button>
         <button class="switch" :aria-pressed="kind==='regions'" :disabled="busy" @click="load('regions',0,'')">区域</button>
         <button class="switch" :aria-pressed="kind==='stores'" :disabled="busy" @click="load('stores',0,'')">门店</button>
       </nav>
@@ -142,6 +146,7 @@ onUnmounted(() => { active = false })
 .workspace .org h2 { margin:24px 0 }
 .org p { margin:16px 0 }
 [role=status] { color:#403dcc }
+nav { flex-wrap:wrap }
 nav,.search,.actions { display:flex;align-items:center;gap:12px }
 .search { width:100%;margin-top:16px }
 .search input { margin:0;min-width:0 }

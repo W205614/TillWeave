@@ -347,26 +347,51 @@ class SessionTest {
             String members = "companies/" + first + "/members";
             assertEquals(204, send("login","username=delegate&password="+password,csrf()).statusCode());
             assertEquals(200, send(select+first,"",csrf()).statusCode());
+            assertEquals(200,send(members,null,null).statusCode());
+            var admin = json.readTree(send("session",null,null).body()).get("accountId").asString();
+            assertEquals(0,json.readTree(send(members+"?q="+admin,null,null).body()).size());
             String grant = """
                 {"role":"MANAGER","regions":[],"stores":["%s"]}
                 """.formatted(ids.get(first));
             String enrollment = """
                 {"login":"lead","password":"%s","assignment":%s}
                 """.formatted(password,grant);
+            assertEquals(403,send(members+"/"+admin+"/access?requestId="+UUID.randomUUID()+"&version=1",grant,csrf()).statusCode());
+            String directory = members;
+            members += "?requestId="+UUID.randomUUID();
             assertEquals(404,send(members,enrollment.replace(ids.get(first),ids.get(second)),csrf()).statusCode());
             var created = send(members,enrollment,csrf());
             assertEquals(201,created.statusCode());
             var id = json.readTree(created.body()).get("accountId").asString();
-            assertEquals(409,send(members,enrollment,csrf()).statusCode());
-            assertEquals(204,send(members+"/"+id+"/access",grant,csrf()).statusCode());
-            assertEquals(400,send(members+"/"+id+"/access",grant.replace("MANAGER","ADMIN"),csrf()).statusCode());
-            assertEquals(404,send(members+"/"+id+"/access",
+            assertEquals(created.body(),send(members,enrollment,csrf()).body());
+            assertEquals(409,send(members,enrollment.replace(password,password+"x"),csrf()).statusCode());
+            assertEquals(409,send(directory+"?requestId="+UUID.randomUUID(),enrollment,csrf()).statusCode());
+            String edit = directory+"/"+id+"/access?version=";
+            String firstEdit = edit+"1&requestId="+UUID.randomUUID();
+            assertEquals(204,send(firstEdit,grant,csrf()).statusCode());
+            assertEquals(204,send(firstEdit,grant,csrf()).statusCode());
+            assertEquals(409,send(firstEdit,grant.replace("MANAGER","HQ"),csrf()).statusCode());
+            assertEquals(409,send(edit+"1&requestId="+UUID.randomUUID(),grant,csrf()).statusCode());
+            assertEquals(400,send(edit+"2&requestId="+UUID.randomUUID(),grant.replace("MANAGER","ADMIN"),csrf()).statusCode());
+            assertEquals(400,send(edit+"2&requestId="+UUID.randomUUID(),
+                grant.replace("{","{\"canPublishTargets\":true,"),csrf()).statusCode());
+            assertEquals(400,send(edit+"2&requestId="+UUID.randomUUID(),
+                grant.replace("{","{\"canSelectWindows\":true,"),csrf()).statusCode());
+            var directoryRow = json.readTree(send(directory+"?q=lead",null,null).body()).get(0);
+            assertEquals(2,directoryRow.get("version").asInt());
+            assertEquals(ids.get(first),directoryRow.get("stores").get(0).get("id").asString());
+            assertFalse(directoryRow.get("canPublishTargets").asBoolean());
+            assertFalse(directoryRow.get("canSelectWindows").asBoolean());
+            assertEquals(404,send(edit+"2&requestId="+UUID.randomUUID(),
                 grant.replace(ids.get(first),ids.get(second)),csrf()).statusCode());
             assertEquals(200,send(select+second,"",csrf()).statusCode());
             String link = """
                 {"existingAccount":"%s","assignment":%s}
                 """.formatted(id,grant.replace(ids.get(first),ids.get(second)));
-            assertEquals(201,send("companies/"+second+"/members",link,csrf()).statusCode());
+            assertEquals(403,send(directory,null,null).statusCode());
+            String secondDirectory = "companies/"+second+"/members";
+            assertEquals(0,json.readTree(send(secondDirectory+"?q=lead",null,null).body()).size());
+            assertEquals(201,send(secondDirectory+"?requestId="+UUID.randomUUID(),link,csrf()).statusCode());
 
             var lead = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
             assertEquals(204,send(lead,"login","username=lead&password="+password,csrf(lead)).statusCode());
@@ -374,6 +399,7 @@ class SessionTest {
             assertEquals(1,visible.size());
             assertEquals(ids.get(first),visible.get(0).get("id").asString());
             assertEquals(403,send(lead,members,enrollment,csrf(lead)).statusCode());
+            assertEquals(403,send(lead,directory,null,null).statusCode());
             assertEquals(200,send(select+first,"",csrf()).statusCode());
             String overview = "companies/"+first+"/overview";
             String exports = "companies/"+first+"/exports/";
@@ -381,7 +407,7 @@ class SessionTest {
             assertFalse(denied.get("canExport").asBoolean());
             assertEquals(403,send(lead,exports+denied.get("trace").asString(),"",csrf(lead)).statusCode());
             String permit = grant.replace("{","{\"canExport\":true,");
-            assertEquals(204,send(members+"/"+id+"/access",permit,csrf()).statusCode());
+            assertEquals(204,send(edit+"2&requestId="+UUID.randomUUID(),permit,csrf()).statusCode());
             var report = json.readTree(send(lead,overview,null,null).body());
             assertTrue(report.get("canExport").asBoolean());
             var alert = report.get("rows").get(0).get("alert").get("id").asString();
@@ -398,7 +424,7 @@ class SessionTest {
             assertFalse(file.body().contains("B 店"));
             assertEquals(3,file.body().lines().count());
             String other = permit.replace(ids.get(first), ids.get(second));
-            assertEquals(404,send(members+"/"+id+"/access",other,csrf()).statusCode());
+            assertEquals(404,send(edit+"3&requestId="+UUID.randomUUID(),other,csrf()).statusCode());
             assertEquals(file.body(),send(lead,download,"",csrf(lead)).body());
             try (var query = db.createStatement()) {
                 var row = query.executeQuery("select store_id from tw.store where code='C'");
@@ -406,22 +432,44 @@ class SessionTest {
                 other = permit.replace(ids.get(first),row.getString(1));
                 query.executeUpdate("update tw.store set name='南,区\"二\"\n店' where code='C'");
             }
-            assertEquals(204,send(members+"/"+id+"/access",other,csrf()).statusCode());
+            assertEquals(204,send(edit+"3&requestId="+UUID.randomUUID(),other,csrf()).statusCode());
             assertEquals(404,send(lead,download,"",csrf(lead)).statusCode());
             assertEquals(404,send(lead,history,null,null).statusCode());
             var special = json.readTree(send(lead,overview,null,null).body());
             var quoted = send(lead,exports+special.get("trace").asString(),"",csrf(lead));
             assertEquals(200,quoted.statusCode());
             assertTrue(quoted.body().contains("\"南,区\"\"二\"\"\n店\""));
-            assertEquals(204,send(members+"/"+id+"/access",permit,csrf()).statusCode());
+            assertEquals(204,send(edit+"4&requestId="+UUID.randomUUID(),permit,csrf()).statusCode());
             for (int i=0;i<5;i++) {
                 report = json.readTree(send(lead,overview,null,null).body());
             }
             assertEquals(404,send(lead,download,"",csrf(lead)).statusCode());
             download = exports+report.get("trace").asString();
-            assertEquals(204,send(members+"/"+id+"/access",grant,csrf()).statusCode());
+            assertEquals(204,send(edit+"5&requestId="+UUID.randomUUID(),grant,csrf()).statusCode());
             assertEquals(403,send(lead,download,"",csrf(lead)).statusCode());
-            assertEquals(204,send(members+"/"+id+"/revoke","",csrf()).statusCode());
+            String targets = grant.replace("MANAGER","HQ").replace("{","{\"canPublishTargets\":true,");
+            String windows = grant.replace("MANAGER","DATA").replace("{","{\"canSelectWindows\":true,");
+            String scope = "companies/"+first+"/scope";
+            assertEquals(204,send(edit+"6&requestId="+UUID.randomUUID(),targets,csrf()).statusCode());
+            assertTrue(json.readTree(send(lead,scope,null,null).body()).get("canPublishTargets").asBoolean());
+            String token = csrf();
+            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var gate = new java.util.concurrent.CyclicBarrier(2);
+                java.util.concurrent.Callable<Integer> replace = () -> {
+                    gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                    return send(edit+"7&requestId="+UUID.randomUUID(),windows,token).statusCode();
+                };
+                var left = pool.submit(replace);
+                var right = pool.submit(replace);
+                assertEquals(java.util.List.of(204,409),java.util.stream.Stream.of(left.get(),right.get()).sorted().toList());
+            }
+            var data = json.readTree(send(lead,scope,null,null).body());
+            assertFalse(data.get("canPublishTargets").asBoolean());
+            assertTrue(data.get("canSelectWindows").asBoolean());
+            String revoke = directory+"/"+id+"/revoke?version=8&requestId="+UUID.randomUUID();
+            assertEquals(204,send(revoke,"",csrf()).statusCode());
+            assertEquals(204,send(revoke,"",csrf()).statusCode());
+            assertEquals(409,send(edit+"8&requestId="+UUID.randomUUID(),windows,csrf()).statusCode());
             assertEquals(403,send(lead,"companies/"+first+"/scope",null,null).statusCode());
             assertEquals(200,send(lead,select+second,"",csrf(lead)).statusCode());
         }
