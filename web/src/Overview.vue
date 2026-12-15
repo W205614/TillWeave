@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope } from './api'
 import { money, stamp, status, type Report, type Row } from './report'
 import Investigation from './Investigation.vue'
+import MetricGuide from './MetricGuide.vue'
 import Trend from './Trend.vue'
 
 const { scope } = defineProps<{ scope: Scope }>()
@@ -18,6 +19,7 @@ const store = ref('')
 const start = ref('18:00')
 const end = ref('20:00')
 const filters = ref(false)
+const guide = ref(false)
 const exporting = ref(false)
 let pending: AbortController | undefined
 
@@ -116,7 +118,10 @@ onUnmounted(() => {
         <strong>可比门店 {{ report.comparable }}/{{ report.rows.length }}</strong>
         <span>已授权 {{ report.authorized.length }} 家 · {{ report.day }} 对比 {{ report.baselineDay }}</span>
         <span>{{ report.start.slice(0,5) }}–{{ report.end.slice(0,5) }} · 北京时间 · {{ report.source }}</span>
+        <button class="metric-link" @click="guide=true">指标中心</button>
       </div>
+      <MetricGuide v-if="guide" :company="scope.company" :definition="report.definition"
+                   @close="guide=false" @expired="emit('expired')"/>
       <template v-if="report.current && report.baseline">
         <div class="metrics">
           <article class="panel net">
@@ -196,6 +201,7 @@ onUnmounted(() => {
 .export { margin-left:auto }
 .summary { display:flex; align-items:center; flex-wrap:wrap; margin:16px 0; gap:6px 18px; color:#525a73; font-size:14px }
 .summary strong { color:#403dcc; border-radius:6px; background:#e8e7ff; padding:6px 10px }
+.metric-link { color:#403dcc; padding:10px 0; background:transparent; text-decoration:underline }
 .panel { background:white; border:1px solid #e4e7f1; padding:20px; border-radius:12px; margin-bottom:16px }
 .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px }
 .metrics strong { display:block; font-size:clamp(26px,2.35vw,40px); letter-spacing:-.8px; line-height:1.22; margin:8px 0 }
