@@ -19,6 +19,23 @@ class Jobs(unittest.TestCase):
         self.conn = psycopg.connect(autocommit=True)
         self.addCleanup(self.conn.close)
 
+    def test_claim_skips_locked_job_without_stranding_another_tenant(self):
+        # Give SECOND the most recent lease so FIRST is considered first.
+        submit(self.conn, SECOND, dinner("A", "recent"))
+        execute(self.conn, claim(self.conn))
+        locked = submit(self.conn, FIRST, dinner("A", "locked"))
+        other = submit(self.conn, SECOND, dinner("A", "available"))
+        with psycopg.connect(user="postgres") as admin:
+            admin.execute("SELECT FROM tw.recompute WHERE job_id=%s FOR UPDATE", (locked,))
+            lease = claim(self.conn)
+            self.assertIsNotNone(lease)
+            self.assertEqual(lease.job, other)
+            self.assertIsNone(claim(self.conn))
+        execute(self.conn, lease)
+        released = claim(self.conn)
+        self.assertEqual(released.job, locked)
+        execute(self.conn, released)
+
     def test_expiration_and_replay(self):
         w = dinner("A", "expire")
         gate = Barrier(2, timeout=10)
