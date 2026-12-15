@@ -71,6 +71,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m unittest demo.test_generate worker.test_quality
+      - name: Check private model service offline
+        run: |
+          image=$(docker build -q agent)
+          docker run --rm --network none --entrypoint python -v "$PWD/agent/test_service.py:/app/agent/test_service.py:ro" "$image" -m unittest agent.test_service
 
   isolation:
     runs-on: ubuntu-latest

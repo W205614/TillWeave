@@ -47,6 +47,17 @@ sh db/test.sh web
 
 API 和浏览器测试均使用 Worker 向隔离库导入、对账并发布演示窗口。浏览器先验证 B 店分片缺失时两期均只计 A 店，再补传并重新发布，验证合计从 3,760 元降至 3,060 元。可在总览用键盘方向键逐点核对累计净销售。
 
+## 只读调查服务
+
+从仓库根目录构建并离线测试。测试只在 HTTP 传输层隔离模型提供方，使用随机测试值。构建上下文仅含依赖清单和服务代码。
+
+```sh
+image=$(docker build -q agent)
+docker run --rm --network none --entrypoint python -v "$PWD/agent/test_service.py:/app/agent/test_service.py:ro" "$image" -m unittest agent.test_service
+```
+
+依赖变更后使用 uv 0.12.3 在根目录执行 `uv pip compile agent/requirements.in --python-version 3.13 --python-platform x86_64-unknown-linux-gnu --generate-hashes --no-header --no-emit-index-url --only-binary :all: -o agent/requirements.txt --quiet`，核对版本、来源、哈希及镜像内安装结果。
+
 ## 提交
 
 从最新 `origin/main` 创建独立分支。每个 PR 解决一个问题，同步测试和文档。提交前运行上面的验证和 `git diff --cached --check`，复核暂存差异。请勿提交真实配置、用户数据和凭据。
