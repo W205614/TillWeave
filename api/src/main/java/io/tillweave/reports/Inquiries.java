@@ -74,9 +74,9 @@ class Inquiries {
             )
             """).params(json.writeValueAsString(scope.locations()),
                 scope.day().atTime(scope.start()).atZone(Overview.ZONE).toOffsetDateTime(),
-                scope.day().atTime(scope.end()).atZone(Overview.ZONE).toOffsetDateTime(),
+                Overview.windowEnd(scope.day(),scope.end()),
                 scope.day().minusWeeks(1).atTime(scope.start()).atZone(Overview.ZONE).toOffsetDateTime(),
-                scope.day().minusWeeks(1).atTime(scope.end()).atZone(Overview.ZONE).toOffsetDateTime(),
+                Overview.windowEnd(scope.day().minusWeeks(1),scope.end()),
                 scope.definition(),scope.source()).query(Boolean.class).single();
         if (expired) return "expired";
         return scope.ready() ? "ready" : "gap";

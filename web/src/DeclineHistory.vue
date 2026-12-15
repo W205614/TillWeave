@@ -2,7 +2,7 @@
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import Handling from './Handling.vue'
 import { request, RequestError } from './api'
-import { conclusions, money, stamp, type Alert, type Report, type Row } from './report'
+import { conclusions, money, windowLabel, stamp, type Alert, type Report, type Row } from './report'
 
 interface Evidence {
   revision:number; conclusion:string; recorded:string; effectiveOn:string
@@ -50,7 +50,7 @@ onUnmounted(() => controller.abort())
       <h2 id="decline">{{ row.store.name }} · 净销售下降</h2>
       <button class="switch" @click="dialog?.close()">返回总览</button>
     </header>
-    <div>{{ report.day }} · {{ report.start.slice(0,5) }}–{{ report.end.slice(0,5) }} 北京时间</div>
+    <div>{{ report.day }} · {{ windowLabel(report) }} 北京时间</div>
     <small>对照 {{ report.baselineDay }} 同时段 · {{ report.source }}</small>
     <p v-if="changed" role="alert">证据或数据状态已变化，请刷新总览。
       <button class="switch" @click="emit('refresh')">刷新总览</button>

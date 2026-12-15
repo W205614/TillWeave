@@ -73,7 +73,7 @@ async function save() {
   try {
     const body = JSON.stringify({request:requestId.value,evidence:alert.revision,version,
       operation:operation.value,owner:operation.value==='ASSIGN' ? owner.value : data.value.actor,
-      note:note.value, effectiveAt:measure.value ? effective.value+':00+08:00' : null})
+      note:note.value, effectiveAt:measure.value ? effective.value+(effective.value.length===16 ? ':00' : '')+'+08:00' : null})
     const {token} = await request<{token:string}>('csrf',{signal:abort.signal})
     await request(path,{method:'POST',body,signal:abort.signal,
       headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token}})
@@ -114,7 +114,7 @@ onUnmounted(() => abort.abort())
           </label>
           <template v-if="measure">
             <label>生效时间（北京时间）
-              <input v-model="effective" type="datetime-local" required :min="day+'T'+start.slice(0,5)">
+              <input v-model="effective" type="datetime-local" step="1" required :min="day+'T'+start">
             </label>
             <small>仅观察生效后的完整时段，复盘时并列次日和同星期数据。</small>
           </template>

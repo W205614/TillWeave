@@ -47,8 +47,9 @@ class Overview {
                   int expected, Amounts amounts, List<String> cumulative) {}
     record Alert(UUID id, int revision, String conclusion, String status, String owner, int version) {}
     record Row(Store store, Period current, Period baseline, String difference, Alert alert) {}
+    enum Phase { scheduled, ongoing, ended }
     record Report(UUID trace, Instant refreshed, int definition, String currency, String zone,
-                  LocalDate day, LocalDate baselineDay, String source, LocalTime start, LocalTime end,
+                  LocalDate day, LocalDate baselineDay, String source, LocalTime start, LocalTime end, Phase phase,
                   List<Store> authorized, List<Row> rows, int comparable, Amounts current, Amounts baseline,
                   String difference, String percent, List<String> currentTrend, List<String> baselineTrend,
                   boolean canExport, boolean overLimit) {}
@@ -109,6 +110,10 @@ class Overview {
         return p != null && p.exclusions().isEmpty();
     }
 
+    static OffsetDateTime windowEnd(LocalDate day, LocalTime end) {
+        return (end.equals(LocalTime.MIDNIGHT) ? day.plusDays(1) : day).atTime(end).atZone(ZONE).toOffsetDateTime();
+    }
+
     @GetMapping("/overview")
     @Transactional
     Report overview(@PathVariable UUID company, Principal user, HttpSession session,
@@ -119,8 +124,8 @@ class Overview {
                     @RequestParam(defaultValue="20:00") LocalTime end) {
         var actor = access.current(session,user,company);
         actor.require("HQ","REGION","MANAGER","ANALYST");
-        if (!source.matches("[A-Za-z0-9_-]{1,80}") || !start.isBefore(end)
-                || start.toSecondOfDay()%60 != 0 || end.toSecondOfDay()%60 != 0
+        if (!source.matches("[A-Za-z0-9_-]{1,80}")
+                || (!end.equals(LocalTime.MIDNIGHT) && !start.isBefore(end))
                 || start.getNano()!=0 || end.getNano()!=0
                 || day != null && (day.getYear()<2 || day.getYear()>9999)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -139,7 +144,12 @@ class Overview {
                 """).param("ids",ids).param("source",source).param("definition",DEFINITION)
                 .param("start",start).param("end",end).query(LocalDate.class).optional().orElse(null);
         }
-        if (day == null) day = LocalDate.now(ZONE);
+        var refreshed = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        if (day == null) day = refreshed.atZone(ZONE).toLocalDate();
+        var begins = day.atTime(start).atZone(ZONE).toOffsetDateTime();
+        var ends = windowEnd(day,end);
+        var phase = refreshed.isBefore(begins.toInstant()) ? Phase.scheduled :
+            refreshed.isBefore(ends.toInstant()) ? Phase.ongoing : Phase.ended;
         var prior = day.minusWeeks(1);
         var current = new HashMap<UUID,Period>();
         var baseline = new HashMap<UUID,Period>();
@@ -157,12 +167,12 @@ class Overview {
                     select status,owner_id,version from tw.handling where alert_id=d.alert_id order by version desc limit 1
                 ) h on true
                 where store_id in (:ids) and source=:source and definition=:definition
+                  and ends_at<=:refreshed
                   and ((starts_at=:start and ends_at=:end) or (starts_at=:prior and ends_at=:priorEnd))
                 """).param("ids",ids).param("source",source).param("definition",DEFINITION)
-                .param("start",day.atTime(start).atZone(ZONE).toOffsetDateTime())
-                .param("end",day.atTime(end).atZone(ZONE).toOffsetDateTime())
+                .param("start",begins).param("end",ends).param("refreshed",refreshed.atOffset(ZoneOffset.UTC))
                 .param("prior",prior.atTime(start).atZone(ZONE).toOffsetDateTime())
-                .param("priorEnd",prior.atTime(end).atZone(ZONE).toOffsetDateTime())
+                .param("priorEnd",windowEnd(prior,end))
                 .query(rs -> {
                     var map = rs.getBoolean(2) ? current : baseline;
                     if (rs.getBoolean(2) && rs.getObject(7) != null) {
@@ -192,12 +202,12 @@ class Overview {
         var percent = b == null || fen(b.net()).signum()<=0 ? null :
             new BigDecimal(change).movePointRight(2).divide(new BigDecimal(fen(b.net())),2,RoundingMode.HALF_UP);
         boolean overLimit = actor.canExport() && !rows.isEmpty() && !snapshots.accepts(rows.size());
-        var report = new Report(UUID.randomUUID(),Instant.now(),DEFINITION,"CNY",ZONE.getId(),day,prior,
-            source,start,end,allowed,rows,matched.size(),a,b,change==null ? null : yuan(change),
+        var report = new Report(UUID.randomUUID(),refreshed,DEFINITION,"CNY",ZONE.getId(),day,prior,
+            source,start,end,phase,allowed,rows,matched.size(),a,b,change==null ? null : yuan(change),
             percent==null ? null : percent.toPlainString(),
             a==null ? List.of() : trend(now), b==null ? List.of() : trend(then),
             actor.canExport() && !rows.isEmpty() && !overLimit,overLimit);
-        frames.capture(company,actor.id(),report);
+        if (phase==Phase.ended) frames.capture(company,actor.id(),report);
         if (report.canExport()) snapshots.save(company,actor.id(),report);
         return report;
     }

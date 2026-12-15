@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { money, type Report } from './report'
+import { clockLabel, clockSeconds, money, type Report } from './report'
 
 const { report } = defineProps<{ report: Report }>()
 const count = report.currentTrend.length - 1
@@ -8,28 +8,22 @@ const point = ref(count)
 const all = [...report.currentTrend, ...report.baselineTrend].map(Number)
 const min = Math.min(...all)
 const max = Math.max(...all) || (min === 0 ? 1 : 0)
-const left = computed(() => 100 * Math.min(point.value * 10, duration) / duration + '%')
-
-function elapsed(time: string) {
-  const [hours, minutes] = time.split(':').map(Number)
-  return hours * 60 + minutes
-}
-const duration = elapsed(report.end) - elapsed(report.start)
-function time(i: number) {
-  const m = elapsed(report.start) + Math.min(i * 10, duration)
-  return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0')
-}
+const start = clockSeconds(report.start)
+const duration = (clockSeconds(report.end) || 86400) - start
+const offset = (i: number) => Math.min(i * 600, duration)
+const left = computed(() => 100 * offset(point.value) / duration + '%')
+const time = (i: number) => clockLabel(start + offset(i))
 
 function line(values: string[]) {
   return values.map((v,i) =>
-    `${1000 * Math.min(i*10, duration)/duration},${180 * (max - Number(v))/(max-min)}`
+    `${1000 * offset(i)/duration},${180 * (max - Number(v))/(max-min)}`
   ).join(' ')
 }
 
 function locate(event: PointerEvent) {
   const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  const minutes = duration * (event.clientX-box.left)/box.width
-  point.value = minutes >= (duration+(count-1)*10)/2 ? count : Math.max(0, Math.round(minutes/10))
+  const seconds = duration * (event.clientX-box.left)/box.width
+  point.value = seconds >= (duration+offset(count-1))/2 ? count : Math.max(0, Math.round(seconds/600))
 }
 </script>
 

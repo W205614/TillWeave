@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope } from './api'
 import FollowUp from './FollowUp.vue'
 import DeclineHistory from './DeclineHistory.vue'
-import { conclusions, progress, money, stamp, status, type Report, type Row } from './report'
+import { conclusions, progress, money, windowLabel, stamp, status, type Report, type Row } from './report'
 import InquiryCard from './InquiryCard.vue'
 import Investigation from './Investigation.vue'
 import MetricGuide from './MetricGuide.vue'
@@ -87,7 +87,7 @@ async function refresh() {
       if ([401,403,404].includes(e.status)) return emit('expired')
       if (e.status === 400) {
         filters.value = true
-        error.value = '请检查日期、时段和来源，结束时间须晚于开始时间'
+        error.value = '请检查日期、时段和来源，结束须晚于开始，或填 00:00 表示次日零点'
         return
       }
     }
@@ -116,8 +116,8 @@ onUnmounted(() => {
         <option value="">全部授权门店</option>
         <option v-for="s in choices" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select></label>
-      <label>开始<input type="time" v-model="start" required></label>
-      <label>结束<input type="time" v-model="end" required></label>
+      <label>开始<input type="time" step="1" v-model="start" required></label>
+      <label>结束{{ end === '00:00' || end === '00:00:00' ? '（次日）' : '' }}<input type="time" step="1" v-model="end" required></label>
       <label>来源<input v-model="source" required pattern="[A-Za-z0-9_\-]{1,80}" maxlength="80"></label>
       <button type="submit">{{ loading ? '查询中…' : '查询' }}</button>
     </form>
@@ -128,10 +128,13 @@ onUnmounted(() => {
       <div class="summary">
         <strong>可比门店 {{ report.comparable }}/{{ report.rows.length }}</strong>
         <span>已授权 {{ report.authorized.length }} 家 · {{ report.day }} 对比 {{ report.baselineDay }}</span>
-        <span>{{ report.start.slice(0,5) }}–{{ report.end.slice(0,5) }} · 北京时间 · {{ report.source }}</span>
+        <span>{{ windowLabel(report) }} · 北京时间 · {{ report.source }}</span>
         <button class="metric-link" @click="guide=true">指标中心</button>
       </div>
-      <FollowUp :rows="report.rows" @open="decline=$event"/>
+      <p v-if="report.phase !== 'ended'" class="panel empty">
+        {{ report.phase === 'scheduled' ? '时段尚未开始' : '时段进行中' }}，不推算整段销售。可查询两期都已完整交付的已结束时段。
+      </p>
+      <FollowUp v-else :rows="report.rows" @open="decline=$event"/>
       <MetricGuide v-if="guide" :company="scope.company" :definition="report.definition"
                    @close="guide=false" @expired="emit('expired')"/>
       <template v-if="report.current && report.baseline">
@@ -164,7 +167,7 @@ onUnmounted(() => {
         </div>
         <Trend :key="report.trace" :report="report"/>
       </template>
-      <article v-else class="panel empty">暂无可比门店，暂不能计算变化。请核对下方两期的数据状态。</article>
+      <article v-else-if="report.phase === 'ended'" class="panel empty">暂无可比门店，暂不能计算变化。请核对下方两期的数据状态。</article>
       <article class="panel locations">
         <header><h2>门店对比</h2><small>按差额绝对值排序</small></header>
         <div class="grid titles">
@@ -179,7 +182,8 @@ onUnmounted(() => {
           <span data-label="上周">{{ money(row.baseline?.amounts?.net) }}</span>
           <b :class="{loss: Number(row.difference)<0}" data-label="差额">{{ money(row.difference) }}</b>
           <div>
-            <span v-if="row.difference !== null" class="ok">两期完整</span>
+            <span v-if="report.phase !== 'ended'" class="gap">{{ report.phase === 'scheduled' ? '未开始' : '进行中' }} · 上周{{ status(row.baseline) }}</span>
+            <span v-else-if="row.difference !== null" class="ok">两期完整</span>
             <span v-else class="gap">本期{{ status(row.current) }} · 上周{{ status(row.baseline) }}，暂不能比较</span>
             <button v-if="row.alert" class="decline" @click="decline=row">
               净销售下降 · {{ conclusions[row.alert.conclusion] }} · {{ progress[row.alert.status] }}
@@ -188,7 +192,7 @@ onUnmounted(() => {
         </div>
         <p v-if="!report.rows.length">当前没有可访问的门店</p>
       </article>
-      <InquiryCard v-if="report.rows.length>1 || report.rows[0]?.difference===null"
+      <InquiryCard v-if="report.phase === 'ended' && (report.rows.length>1 || report.rows[0]?.difference===null)"
                    :key="report.trace" :company="scope.company" :report="report" @expired="emit('expired')"/>
       <DeclineHistory v-if="decline?.alert" :alert="decline.alert" :row="decline" :report="report"
                       :company="scope.company" @close="decline=undefined" @expired="emit('expired')"

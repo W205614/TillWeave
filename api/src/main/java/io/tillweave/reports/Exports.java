@@ -7,6 +7,8 @@ import io.tillweave.reports.Overview.Report;
 import jakarta.servlet.http.HttpSession;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
@@ -98,13 +100,20 @@ class Exports {
             .append("本期支付元,本期退款元,本期净销售元,本期订单数,本期客单价元,本期状态,本期版本,")
             .append("上周支付元,上周退款元,上周净销售元,上周订单数,上周客单价元,上周状态,上周版本,")
             .append("净销售差额元,口径,查询编号\r\n");
-        String window = report.day()+","+report.baselineDay()+","+report.start()+","+report.end()+","
+        var time = DateTimeFormatter.ISO_LOCAL_TIME;
+        String end = report.end().equals(LocalTime.MIDNIGHT) ? "次日 00:00:00" : time.format(report.end());
+        String window = report.day()+","+report.baselineDay()+","+time.format(report.start())+","+end+","
             +report.zone()+","+text(report.source())+",";
+        String unfinished = switch (report.phase()) {
+            case scheduled -> "未开始";
+            case ongoing -> "进行中";
+            case ended -> null;
+        };
         String suffix = ","+report.definition()+","+report.trace()+"\r\n";
         for (var row : report.rows()) {
             output.append(text(row.store().code())).append(',').append(text(row.store().name())).append(',')
                 .append(window).append(row.difference()==null ? "否," : "是,")
-                .append(period(row.current())).append(',').append(period(row.baseline())).append(',')
+                .append(unfinished==null ? period(row.current()) : amounts(null)+","+unfinished+",").append(',').append(period(row.baseline())).append(',')
                 .append(Objects.toString(row.difference(),"")).append(suffix);
         }
         output.append(",可比合计,").append(window).append(report.comparable()).append('/')

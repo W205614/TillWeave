@@ -284,8 +284,68 @@ test('审计员按事件编号查证且不读取业务备注', async ({page}) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
+async function lateWindows(page, submit, last) {
+  for (const [batch,day,from,to,amount] of [
+    ['prior','02','23:49:30','03T00:00:00',500],
+    ['early','09','23:40:00','09T23:49:30',300],
+    ['final','09','23:49:30','10T00:00:00',700]
+  ]) {
+    const start = `2026-12-${day}T${from}+08:00`
+    const end = `2026-12-${to}+08:00`
+    const manifest = {store:'B',source:'night',batch,revision:1,start,end,deadline:end,files:[
+      {file:'payment-1.csv',rows:1,amount_fen:amount},
+      {file:'line-1.csv',rows:1,amount_fen:amount},
+      {file:'refund-1.csv',rows:0,amount_fen:0}
+    ]}
+    const csv = (name,content) => ({ name,mimeType:'text/csv',buffer:Buffer.from(content) })
+    await submit([
+      {name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(manifest))},
+      csv('payment-1.csv',`order_id,payment_id,paid_at,amount_fen\n${batch},${batch},${start},${amount}`),
+      csv('line-1.csv',`order_id,line_id,sku,quantity,amount_fen\n${batch},1,RICE,1,${amount}`),
+      csv('refund-1.csv','order_id,refund_id,refunded_at,amount_fen')
+    ])
+    await expect(last).toContainText(batch+' · 修订',{timeout:12000})
+    await expect(last).toContainText('发布完成')
+  }
+  const form = page.locator('.controls')
+  await form.getByLabel('来源').fill('night')
+  await form.getByLabel('门店').selectOption({label:'B 店'})
+  await form.getByLabel('营业日').fill('2026-12-09')
+  await form.getByLabel('开始').fill('23:40')
+  await form.getByLabel('结束').fill('23:49:30')
+  await form.getByRole('button',{name:'查询'}).click()
+  await expect(page.locator('.entry [data-label="本期"]')).toHaveText('¥3')
+  // Leave the day blank to resolve the most recent matching window across midnight.
+  await form.getByLabel('营业日').fill('')
+  await form.getByLabel('开始').fill('23:49:30')
+  await form.getByLabel('结束').fill('00:00')
+  await form.getByRole('button',{name:'查询'}).click()
+  await expect(page.locator('.summary')).toContainText('2026-12-09 对比 2026-12-02')
+  await expect(page.locator('.summary')).toContainText('23:49:30–次日 00:00')
+  const trend = page.locator('.legend')
+  await expect(trend).toContainText('次日 00:00')
+  await expect(trend).toContainText('本期 ¥7')
+  await expect(trend).toContainText('上周 ¥5')
+  await page.getByRole('slider').press('ArrowLeft')
+  await expect(trend).toContainText('23:59:30')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button',{name:'导出 CSV'}).click()
+  expect(await readFile(await (await download).path(),'utf8')).toContain('23:49:30,次日 00:00:00,Asia/Shanghai')
+  await page.screenshot({path:'test-results/night.png',fullPage:true})
+  await page.setViewportSize({width:390,height:844})
+  await page.getByRole('button',{name:'B 店',exact:true}).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button',{name:'查看 23:49:30 至 次日 00:00 的商品行'}).click()
+  await expect(dialog.locator('summary')).toContainText('23:49:30')
+  await dialog.getByRole('button',{name:'解释这次变化'}).click()
+  await dialog.getByRole('button',{name:/净销售变化.*2.00/}).click()
+  await expect(dialog.locator('.proof')).toContainText('23:49:30–次日 00:00')
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy()
+  await page.screenshot({path:'test-results/night-390.png'})
+}
+
 test('真实补传期间旧总览导出保持原版本', async ({ page, browser }, info) => {
-  test.setTimeout(60000)
+  test.setTimeout(90000)
   const files = info.outputPath('fixture')
   execFileSync('python',['-m','demo.generate',files,'--stage','complete'],{ cwd:'..' })
   const root = join(files,'first','B-2026-12-08')
@@ -344,7 +404,6 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await expect(ops.locator('article')).toHaveCount(4)
   expect(await ops.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await ops.screenshot({path:'test-results/uploads-390.png',fullPage:true})
-  await ops.close()
   const stale = await page.evaluate(async id =>
     (await fetch('/api/companies/a0000000-0000-0000-0000-000000000001/inquiries/'+id)).json(),inquiry.id)
   expect(stale.state).toBe('expired')
@@ -355,6 +414,8 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await expect(page.getByText('可比门店 2/2')).toBeVisible()
   await expect(page.locator('.legend')).toContainText('本期 ¥3,060')
   await expect(page.locator('.legend')).toContainText('上周 ¥3,760')
+  await lateWindows(page,submit,last)
+  await ops.close()
 })
 
 for (const stage of ['次日','下周']) {
