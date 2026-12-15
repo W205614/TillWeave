@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { onMounted, onUnmounted, ref, shallowRef, triggerRef } from 'vue'
 import { request, RequestError, type Scope } from './api'
 import DeclineHistory from './DeclineHistory.vue'
-import { conclusions, money, stamp, status, type Report, type Row } from './report'
+import { conclusions, progress, money, stamp, status, type Report, type Row } from './report'
 import Investigation from './Investigation.vue'
 import MetricGuide from './MetricGuide.vue'
 import Trend from './Trend.vue'
@@ -24,6 +24,13 @@ const filters = ref(false)
 const guide = ref(false)
 const exporting = ref(false)
 let pending: AbortController | undefined
+
+function updateStatus(status:string) {
+  if (decline.value?.alert) {
+    decline.value.alert.status = status
+    triggerRef(report)
+  }
+}
 
 async function download() {
   const selectedReport = report.value
@@ -172,7 +179,7 @@ onUnmounted(() => {
             <span v-if="row.difference !== null" class="ok">两期完整</span>
             <span v-else class="gap">本期{{ status(row.current) }} · 上周{{ status(row.baseline) }}，暂不能比较</span>
             <button v-if="row.alert" class="decline" @click="decline=row">
-              净销售下降 · {{ conclusions[row.alert.conclusion] }}
+              净销售下降 · {{ conclusions[row.alert.conclusion] }} · {{ progress[row.alert.status] }}
             </button>
           </div>
         </div>
@@ -180,7 +187,7 @@ onUnmounted(() => {
       </article>
       <DeclineHistory v-if="decline?.alert" :alert="decline.alert" :row="decline" :report="report"
                       :company="scope.company" @close="decline=undefined" @expired="emit('expired')"
-                      @refresh="decline=undefined; refresh()"/>
+                      @updated="updateStatus" @refresh="decline=undefined; refresh()"/>
       <Investigation v-if="selected" :row="selected" :report="report" :company="scope.company"
                      @close="selected = undefined" @expired="emit('expired')"/>
       <details>
