@@ -5,6 +5,8 @@ export MSYS_NO_PATHCONV=1
 source_dir=$(pwd -W 2>/dev/null || pwd)
 if [ "${1:-}" = worker ]; then
     image=$(docker build -q -f ../worker/Dockerfile.test ../worker)
+elif [ "${1:-}" = api ]; then
+    image=$(docker build -q -f ../api/Dockerfile.test ../api)
 fi
 db=$(docker run --rm -d --network none --tmpfs /var/lib/postgresql \
     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tillweave \
@@ -31,4 +33,8 @@ if [ "${1:-}" = worker ]; then
         -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
         "$image" worker.test_delivery worker.test_accounting worker.test_metrics \
         worker.test_publication worker.test_jobs
+elif [ "${1:-}" = api ]; then
+    docker run --rm --network "container:$db" \
+        -e TW_TEST_CLUSTER=isolated -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
+        "$image"
 fi
