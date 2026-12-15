@@ -60,7 +60,7 @@ docker run --rm --network none --entrypoint python -v "$PWD/agent/test_service.p
 
 ## 验证完整应用
 
-从根目录执行 `sh db/test-app.sh`。需要 Docker Compose v2.30+、Python 3.13、curl 和 OpenSSL。脚本构建运行镜像并在独立项目使用临时数据库，验证网页、API、数据库身份和独立停止调查服务。测试挂载无效的非机密文件代替模型配置，不发起外部模型请求。构建范围限制在各服务目录，禁止将本机配置或凭据放入这些目录。
+从根目录执行 `sh db/test-app.sh`。需要 Docker Compose v2.30+、Python 3.13、curl 和 OpenSSL。脚本构建运行镜像并在独立项目使用临时数据库，验证网页、API、数据库身份、独立停止调查服务，并在空库重复导入演示后验证原登录、两期金额、缺片和版本数量。测试挂载无效的非机密文件代替模型配置，不发起外部模型请求。构建范围限制在各服务目录，禁止将本机配置或凭据放入这些目录。
 
 ## 合成数据模型验收
 
