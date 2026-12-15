@@ -4,6 +4,8 @@
 
 执行 `python -m unittest demo.test_generate worker.test_quality` 验证源交付和 Worker 质检，使用 Python 3.13 标准库。
 
+运行 `sh db/test.sh worker` 同时验证数据库及 Python 入库集成。测试镜像使用 Python 3.13 和按哈希固定的 [Psycopg 3](https://github.com/psycopg/psycopg)（LGPL-3.0），仅挂载只读的 Worker、演示目录，与临时数据库共享隔离网络。无须安装本机 Python 驱动。迁移 003 新建原始交付、分片与质检错误表，旧库按下节迁移，无需回填。
+
 ## 数据库
 
 Compose 开发环境按 [README](README.md) 启动，已包含初始化步骤。使用 Docker Compose v2.30+ 和 OpenSSL 运行 `sh db/test-compose.sh`，无需提供机密。脚本使用随机项目名和独立卷，重建容器后检查数据，再故意修改容器内的迁移副本。预期迁移退出 3，探测服务保持未启动，测试整体退出 0。测试移除本次容器和网络，保留输出所列的合成数据卷。

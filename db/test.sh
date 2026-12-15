@@ -3,6 +3,9 @@ set -eu
 cd "$(dirname "$0")"
 export MSYS_NO_PATHCONV=1
 source_dir=$(pwd -W 2>/dev/null || pwd)
+if [ "${1:-}" = worker ]; then
+    image=$(docker build -q -f ../worker/Dockerfile.test ../worker)
+fi
 db=$(docker run --rm -d --network none --tmpfs /var/lib/postgresql \
     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tillweave \
     -e PGDATABASE=tillweave -v "$source_dir:/db:ro" \
@@ -22,3 +25,9 @@ docker exec "$db" sh -ec '
     psql -X -U tw_api -f /db/test/catalog.sql
     psql -X -U tw_api -f /db/test/demo.sql
 '
+if [ "${1:-}" = worker ]; then
+    docker run --rm --network "container:$db" \
+        -v "$source_dir/../worker:/app/worker:ro" -v "$source_dir/../demo:/app/demo:ro" \
+        -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
+        "$image" worker.test_delivery
+fi
