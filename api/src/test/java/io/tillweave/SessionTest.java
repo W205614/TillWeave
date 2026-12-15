@@ -142,6 +142,13 @@ class SessionTest {
             var report = json.readTree(send(root+"/overview",null,null).body());
             var alert = report.get("rows").get(0).get("alert");
             String path = root+"/declines/"+alert.get("id").asString()+"/handling";
+            String tasks = root+"/declines/tasks?day=2026-12-08";
+            String id = alert.get("id").asString();
+            assertEquals(200,send(tasks,null,null).statusCode());
+            assertTrue(send(tasks+"&owner=*&status=OPEN",null,null).body().contains(id));
+            assertFalse(send(tasks+"&page=1",null,null).body().contains(id));
+            assertEquals(404,send(tasks+"&store="+UUID.randomUUID(),null,null).statusCode());
+            assertEquals(400,send(tasks+"&page=-1",null,null).statusCode());
             assertEquals(403,send(root+"/audit",null,null).statusCode());
             var timeline = json.readTree(send(path,null,null).body());
             String actor = timeline.get("actor").asString();
@@ -155,6 +162,8 @@ class SessionTest {
             assertEquals(403,send(path,assignment,csrf()).statusCode());
             assertEquals(404,send(hq,path,assignment.replace(actor,UUID.randomUUID().toString()),csrf(hq)).statusCode());
             assertEquals(200,send(hq,path,assignment,csrf(hq)).statusCode());
+            assertTrue(send(hq,tasks+"&owner=captain",null,null).body().contains(id));
+            assertFalse(send(tasks+"&owner=*",null,null).body().contains(id));
             String confirm = """
                 {"request":"%s","evidence":1,"version":1,"operation":"CONFIRM","owner":"%s","note":"核实"}
                 """;
@@ -181,6 +190,8 @@ class SessionTest {
                 """.formatted(UUID.randomUUID(),actor);
             assertEquals(200,send(path,resolve,csrf()).statusCode());
             assertEquals(200,send(path,resolve,csrf()).statusCode());
+            assertFalse(send(tasks,null,null).body().contains(id));
+            assertFalse(send(tasks+"&bucket=review",null,null).body().contains(id));
             var entries = json.readTree(send(hq,path,null,null).body()).get("entries");
             assertEquals(3,entries.size());
             assertEquals("RESOLVED",entries.get(0).get("status").asString());
@@ -200,6 +211,7 @@ class SessionTest {
                 """);
             assertEquals(403,send(path,resolve,csrf()).statusCode());
             assertEquals(403,send(review,null,null).statusCode());
+            assertEquals(403,send(tasks,null,null).statusCode());
         }
     }
 
