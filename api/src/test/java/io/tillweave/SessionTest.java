@@ -490,8 +490,9 @@ class SessionTest {
             assertEquals(409,send(start,date.replace("11-20","11-21"),csrf()).statusCode());
             assertEquals(409,send(start,date.replace(requestId,UUID.randomUUID().toString()),csrf()).statusCode());
             assertTrue(send(directory+"?q=north",null,null).body().contains("2026-11-20"));
-            try (var check = db.createStatement()) {
-                var audit = check.executeQuery("select count(*) from tw.audit where request_id='"+requestId+"'");
+            try (var check = db.prepareStatement("select count(*) from tw.audit where request_id=?")) {
+                check.setObject(1,UUID.fromString(requestId));
+                var audit = check.executeQuery();
                 assertTrue(audit.next());
                 assertEquals(1,audit.getInt(1));
             }
