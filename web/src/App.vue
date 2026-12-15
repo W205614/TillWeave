@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import Overview from './Overview.vue'
 import Recompute from './Recompute.vue'
+import DeclineRules from './DeclineRules.vue'
 import Imports from './Imports.vue'
 import { post, request, RequestError, type Account, type Company, type Scope } from './api'
 
@@ -110,7 +111,7 @@ onMounted(() => run(restore))
         </svg>
       </template>
       <template v-else>
-        <div class="nav">{{ showReport && current ? '经营总览' : scope?.canRecompute || scope?.canImport ? '数据接入' : '企业与门店' }}</div>
+        <div class="nav">{{ showReport && current ? '经营总览' : scope?.canConfigureRules ? '告警规则' : scope?.canRecompute || scope?.canImport ? '数据接入' : '企业与门店' }}</div>
         <footer>
           <strong>{{ account.login }}</strong>
           <small v-if="scope">{{ roles[scope.role] }}</small>
@@ -137,7 +138,8 @@ onMounted(() => run(restore))
           <button class="switch" :disabled="busy" @click="current = scope = undefined">切换企业</button>
         </header>
         <Overview v-if="showReport" :scope="scope" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>
-        <template v-else-if="scope.canImport || scope.canRecompute">
+        <template v-else-if="scope.canImport || scope.canRecompute || scope.canConfigureRules">
+          <DeclineRules v-if="scope.canConfigureRules" :company="scope.company" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>
           <Imports v-if="scope.canImport" :scope="scope" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>
           <Recompute v-if="scope.canRecompute" :scope="scope" @expired="clear(); error = '权限或会话已变化，请重新登录'"/>
         </template>

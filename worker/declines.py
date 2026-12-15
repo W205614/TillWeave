@@ -17,6 +17,8 @@ def lock_store(conn, tenant, store):
 
 
 def evaluate(conn, versions):
+    # Coordinate with enterprise rule scheduling without blocking other stores.
+    conn.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(tw.current_tenant()::text,3))")
     pairs = conn.execute("""
         WITH affected AS (
             SELECT DISTINCT m.store_id,m.source,m.definition,

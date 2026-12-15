@@ -9,6 +9,11 @@ INSERT INTO tw.region_grant
 SELECT tenant_id,account_id,region_id FROM tw.region CROSS JOIN tw.account
 WHERE code='E' AND login='viewer';
 
+INSERT INTO tw.account(login,password_hash) VALUES ('planner',public.crypt(:'test_password',public.gen_salt('bf',10)));
+INSERT INTO tw.member(tenant_id,account_id,role,can_configure_rules)
+SELECT tenant_id,account_id,'DATA',true FROM tw.tenant CROSS JOIN tw.account
+WHERE name='甲企业' AND login='planner';
+
 UPDATE tw.store SET name='=1+2' WHERE code='C';
 INSERT INTO tw.account(login,password_hash) VALUES ('exporter',public.crypt(:'test_password',public.gen_salt('bf',10)));
 INSERT INTO tw.member(tenant_id,account_id,role,can_export)
