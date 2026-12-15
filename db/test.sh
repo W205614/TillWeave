@@ -29,5 +29,5 @@ if [ "${1:-}" = worker ]; then
     docker run --rm --network "container:$db" \
         -v "$source_dir/../worker:/app/worker:ro" -v "$source_dir/../demo:/app/demo:ro" \
         -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
-        "$image" worker.test_delivery worker.test_accounting
+        "$image" worker.test_delivery worker.test_accounting worker.test_metrics
 fi
