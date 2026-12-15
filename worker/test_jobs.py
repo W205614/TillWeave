@@ -1,0 +1,120 @@
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+
+import psycopg
+
+from demo.generate import generate
+from worker.delivery import receive, scope
+from worker.jobs import claim, execute, finish, LeaseLost, submit
+from worker.publication import calculate, publish_locked, StaleInput
+from worker.test_delivery import FIRST, SECOND, load
+from worker.test_publication import dinner
+
+
+class Jobs(unittest.TestCase):
+    def setUp(self):
+        self.conn = psycopg.connect(autocommit=True)
+        self.addCleanup(self.conn.close)
+
+    def test_expiration_and_replay(self):
+        w = dinner("A", "expire")
+        gate = Barrier(2, timeout=10)
+
+        def request(_):
+            with psycopg.connect(autocommit=True) as conn:
+                gate.wait()
+                return submit(conn, FIRST, w)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            one, two = list(pool.map(request, range(2)))
+        self.assertEqual(one, two)
+        old = claim(self.conn)
+        prepared = calculate(self.conn, FIRST, [w])
+        # Only the isolated test administrator advances lease expiry.
+        with psycopg.connect(user="postgres") as admin:
+            admin.execute("UPDATE tw.recompute SET lease_until=now() WHERE job_id=%s", (one,))
+        new = claim(self.conn)
+        self.assertEqual(old.job, new.job)
+        self.assertNotEqual(old.attempt, new.attempt)
+        with self.assertRaises(LeaseLost), self.conn.transaction():
+            scope(self.conn, FIRST)
+            version = publish_locked(self.conn, FIRST, prepared)[w]
+            finish(self.conn, old, "succeeded", version)
+        with self.conn.transaction():
+            scope(self.conn, FIRST)
+            self.assertIsNone(self.conn.execute(
+                "SELECT FROM tw.metric_version WHERE source='expire'").fetchone())
+        actual = execute(self.conn, new)
+        self.assertEqual(submit(self.conn, FIRST, w), one)
+        self.assertIsNone(claim(self.conn))
+        with self.conn.transaction():
+            scope(self.conn, FIRST)
+            self.assertEqual(self.conn.execute(
+                "SELECT state,version_id FROM tw.recompute WHERE job_id=%s", (one,)
+            ).fetchone(), ("succeeded", actual))
+
+    def test_fair_claim(self):
+        for source in ("bulk1","bulk2","bulk3"):
+            submit(self.conn, FIRST, dinner("A", source))
+        small = submit(self.conn, SECOND, dinner("A", "small"))
+        gate = Barrier(2, timeout=10)
+
+        def pick(_):
+            with psycopg.connect(autocommit=True) as conn:
+                gate.wait()
+                return claim(conn)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            leases = list(pool.map(pick, range(2)))
+        leases.append(claim(self.conn))
+        self.assertEqual(sum(lease.tenant == FIRST for lease in leases), 2)
+        self.assertIn(small, [lease.job for lease in leases[:2]])
+        self.assertIsNone(claim(self.conn))
+        for lease in leases:
+            execute(self.conn, lease)
+        execute(self.conn, claim(self.conn))
+        self.assertIsNone(claim(self.conn))
+
+    def test_disabled_before_execution(self):
+        window = dinner("C", "disabled")
+        job = submit(self.conn, FIRST, window)
+        lease = claim(self.conn)
+        with psycopg.connect(user="tw_api", autocommit=True) as api:
+            def enable(active):
+                with api.transaction():
+                    scope(api, FIRST)
+                    api.execute("UPDATE tw.store SET active=%s WHERE code='C'", (active,))
+
+            enable(False)
+            try:
+                with self.assertRaises(LookupError):
+                    execute(self.conn, lease)
+                with self.conn.transaction():
+                    scope(self.conn, FIRST)
+                    self.assertEqual(self.conn.execute(
+                        "SELECT state,version_id FROM tw.recompute WHERE job_id=%s", (job,)
+                    ).fetchone(), ("failed", None))
+            finally:
+                enable(True)
+        self.assertNotEqual(submit(self.conn, FIRST, window), job)
+        execute(self.conn, claim(self.conn))
+
+    def test_stale_requeued_once(self):
+        window = dinner("A", "stale")
+        submit(self.conn, FIRST, window)
+        lease = claim(self.conn)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            generate(root, "complete")
+            raw, files = load(root / "first/A-2026-12-08")
+            receive(self.conn, FIRST, {"A"}, raw.replace(b'"demo"', b'"stale"'), files)
+        with self.assertRaises(StaleInput):
+            execute(self.conn, lease)
+        replacement = claim(self.conn)
+        self.assertNotEqual(replacement.job, lease.job)
+        self.assertEqual(submit(self.conn, FIRST, window), replacement.job)
+        execute(self.conn, replacement)
+        self.assertIsNone(claim(self.conn))
