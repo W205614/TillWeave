@@ -210,6 +210,9 @@ class SessionTest {
             assertEquals(204,send(members+"/"+id+"/access",permit,csrf()).statusCode());
             var report = json.readTree(send(lead,overview,null,null).body());
             assertTrue(report.get("canExport").asBoolean());
+            var alert = report.get("rows").get(0).get("alert").get("id").asString();
+            String history = "companies/"+first+"/declines/"+alert+"/evidence";
+            assertEquals(200,send(lead,history,null,null).statusCode());
             String download = exports+report.get("trace").asString();
             assertEquals(403,send(lead,download,"",null).statusCode());
             assertEquals(404,send(lead,exports+UUID.randomUUID(),"",csrf(lead)).statusCode());
@@ -231,6 +234,7 @@ class SessionTest {
             }
             assertEquals(204,send(members+"/"+id+"/access",other,csrf()).statusCode());
             assertEquals(404,send(lead,download,"",csrf(lead)).statusCode());
+            assertEquals(404,send(lead,history,null,null).statusCode());
             var special = json.readTree(send(lead,overview,null,null).body());
             var quoted = send(lead,exports+special.get("trace").asString(),"",csrf(lead));
             assertEquals(200,quoted.statusCode());
@@ -374,6 +378,17 @@ class SessionTest {
             assertEquals(2,data.get("rows").size());
             assertEquals(1,data.get("rows").get(1).get("current").get("received").asInt());
             var shop = data.get("rows").get(0);
+            assertTrue(data.get("rows").get(1).get("alert").isNull());
+            assertEquals("active",shop.get("alert").get("conclusion").asString());
+            String history = "companies/"+first+"/declines/"+shop.get("alert").get("id").asString()+"/evidence";
+            var frozen = json.readTree(send(history,null,null).body()).get(0);
+            assertEquals("1260.00",frozen.get("net").asString());
+            assertEquals("1960.00",frozen.get("priorNet").asString());
+            assertEquals(100,frozen.get("priorOrders").asInt());
+            assertEquals(2000,frozen.get("dropBps").asInt());
+            assertEquals(shop.get("current").get("version"),frozen.get("current"));
+            assertEquals(shop.get("baseline").get("version"),frozen.get("baseline"));
+            assertEquals(400,send(history+"?before=1",null,null).statusCode());
             String evidence = "companies/"+first+"/stores/"+shop.get("store").get("id").asString()+"/";
             String pair = "?current="+shop.get("current").get("version").asString()
                 +"&baseline="+shop.get("baseline").get("version").asString();
@@ -412,6 +427,8 @@ class SessionTest {
             assertEquals(403, send(route+UUID.randomUUID(),"",csrf()).statusCode());
             assertEquals(200, send(scope,null,null).statusCode());
             var b = json.readTree(send(route+second,"",csrf()).body()).get("stores");
+            assertEquals(403,send(history,null,null).statusCode());
+            assertEquals(404,send(history.replace(first,second),null,null).statusCode());
             assertEquals(1, b.size());
             assertNotEquals(a.get(0).get("id"),b.get(0).get("id"));
             assertEquals(403,send(overview,null,null).statusCode());

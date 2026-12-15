@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope } from './api'
-import { money, stamp, status, type Report, type Row } from './report'
+import DeclineHistory from './DeclineHistory.vue'
+import { conclusions, money, stamp, status, type Report, type Row } from './report'
 import Investigation from './Investigation.vue'
 import MetricGuide from './MetricGuide.vue'
 import Trend from './Trend.vue'
@@ -10,6 +11,7 @@ const { scope } = defineProps<{ scope: Scope }>()
 const emit = defineEmits<{ expired: [] }>()
 const report = shallowRef<Report>()
 const selected = shallowRef<Row>()
+const decline = shallowRef<Row>()
 const choices = shallowRef(scope.stores)
 const loading = ref(false)
 const error = ref('')
@@ -156,7 +158,7 @@ onUnmounted(() => {
       <article class="panel locations">
         <header><h2>门店对比</h2><small>按差额绝对值排序</small></header>
         <div class="grid titles">
-          <span>门店</span><span>本期净销售</span><span>上周净销售</span><span>差额</span><span>数据状态</span>
+          <span>门店</span><span>本期净销售</span><span>上周净销售</span><span>差额</span><span>数据状态与告警</span>
         </div>
         <div v-for="row in report.rows" :key="row.store.id" class="grid entry">
           <strong>
@@ -169,10 +171,16 @@ onUnmounted(() => {
           <div>
             <span v-if="row.difference !== null" class="ok">两期完整</span>
             <span v-else class="gap">本期{{ status(row.current) }} · 上周{{ status(row.baseline) }}，暂不能比较</span>
+            <button v-if="row.alert" class="decline" @click="decline=row">
+              净销售下降 · {{ conclusions[row.alert.conclusion] }}
+            </button>
           </div>
         </div>
         <p v-if="!report.rows.length">当前没有可访问的门店</p>
       </article>
+      <DeclineHistory v-if="decline?.alert" :alert="decline.alert" :row="decline" :report="report"
+                      :company="scope.company" @close="decline=undefined" @expired="emit('expired')"
+                      @refresh="decline=undefined; refresh()"/>
       <Investigation v-if="selected" :row="selected" :report="report" :company="scope.company"
                      @close="selected = undefined" @expired="emit('expired')"/>
       <details>
@@ -214,6 +222,7 @@ onUnmounted(() => {
 .titles { background:#f5f6fa; margin-top:14px }
 .entry + .entry { border-top:1px solid #edf0f6 }
 .inspect { color:#403dcc; background:#f1f0ff; padding:10px 14px; min-height:44px; text-decoration:underline }
+.decline { color:#403dcc; background:none; min-height:44px; padding:8px; text-decoration:underline }
 .ok { color:#13705a; background:#e3f7f1; border-radius:6px; padding:4px 8px; font-size:14px }
 .gap,.empty { color:#934705; font-size:14px }
 summary { cursor:pointer; padding:6px 0 }

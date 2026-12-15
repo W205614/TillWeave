@@ -17,7 +17,13 @@ export interface Period {
   amounts: Amounts | null
 }
 
+export interface Alert { id:string; revision:number; conclusion:string }
+export const conclusions: Record<string,string> = {
+  active:'有效', pending:'待补数据', withdrawn:'已撤销'
+}
+
 export interface Row {
+  alert: Alert | null
   store: Store
   current: Period | null
   baseline: Period | null
