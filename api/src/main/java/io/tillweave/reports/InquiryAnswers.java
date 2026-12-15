@@ -96,8 +96,17 @@ class InquiryAnswers {
     void cancel(@PathVariable UUID company, @PathVariable UUID id, Principal user, HttpSession session) {
         tx.executeWithoutResult(t -> {
             inquiries.read(company,id,user,session);
-            db.sql("update tw.inquiry_run set cancelled=true where inquiry_id=? and result is null")
-                .param(id).update();
+            // The unique key orders early cancellation and execution. The API may insert only the key.
+            int created = db.sql("""
+                insert into tw.inquiry_run(tenant_id,inquiry_id) values(tw.current_tenant(),?)
+                on conflict do nothing
+                """).param(id).update();
+            var cancelled = new Trace("cancelled",null,null,0,0,0,0,0,List.of(),null,List.of(),List.of());
+            int accepted = db.sql("""
+                update tw.inquiry_run set cancelled=true, result=case when ? then ?::jsonb else result end
+                where inquiry_id=? and (result is null or cancelled)
+                """).params(created==1,json.writeValueAsString(cancelled),id).update();
+            if (accepted==0) throw new ResponseStatusException(HttpStatus.CONFLICT);
         });
     }
 
@@ -134,12 +143,19 @@ class InquiryAnswers {
                 insert into tw.inquiry_run(tenant_id,inquiry_id) values(tw.current_tenant(),?)
                 on conflict do nothing
                 """).param(id).update();
-            if (created==0) throw new ResponseStatusException(HttpStatus.CONFLICT);
-            return inquiry;
+            if (created==0) {
+                boolean cancelled = db.sql("""
+                    select cancelled and result is not null from tw.inquiry_run where inquiry_id=?
+                    """).param(id).query(Boolean.class).single();
+                if (!cancelled) throw new ResponseStatusException(HttpStatus.CONFLICT);
+                return Optional.<Inquiries.Inquiry>empty();
+            }
+            return Optional.of(inquiry);
         });
+        if (saved.isEmpty()) return read(company,id,user,session);
         var run = new Run(actor,ask.question());
         try {
-            run.investigate(saved);
+            run.investigate(saved.get());
         } catch (Failure error) {
             run.status = error.reason;
         } catch (ResponseStatusException error) {

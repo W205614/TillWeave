@@ -890,6 +890,17 @@ class SessionTest {
             assertEquals("-700.00",card.get("facts").get("compare.0.net").get("value").asString());
             assertEquals(card,json.readTree(send(answer,null,null).body()));
             assertEquals(409,send(answer,ask,csrf()).statusCode());
+            String early = inquiries+"/"+json.readTree(send(inquiries,open,csrf()).body()).get("id").asString()+"/answer";
+            assertEquals(403,send(early+"/cancel","{}",null).statusCode());
+            assertEquals(204,send(early+"/cancel","{}",csrf()).statusCode());
+            assertEquals(204,send(early+"/cancel","{}",csrf()).statusCode());
+            var stopped = json.readTree(send(early,ask,csrf()).body());
+            assertEquals("cancelled",stopped.get("trace").get("status").asString());
+            assertEquals(0,stopped.get("trace").get("requests").asInt());
+            assertTrue(stopped.get("trace").get("refs").isEmpty());
+            assertEquals(stopped,json.readTree(send(early,null,null).body()));
+            assertEquals(409,send(answer+"/cancel","{}",csrf()).statusCode());
+            assertEquals(card,json.readTree(send(answer,null,null).body()));
             String follow = open.replace("{","{\"previous\":\""+id+"\",");
             assertEquals(201,send(inquiries,follow,csrf()).statusCode());
             var storeA = a.get(0).get("id").asString();
