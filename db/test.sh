@@ -6,7 +6,10 @@ source_dir=$(pwd -W 2>/dev/null || pwd)
 if [ "${1:-}" = worker ]; then
     image=$(docker build -q -f ../worker/Dockerfile.test ../worker)
 elif [ "${1:-}" = api ]; then
-    image=$(docker build -q -f ../api/Dockerfile.test ../api)
+    # Keep Maven diagnostics visible when BuildKit fails before test startup.
+    mkdir -p ../api/target
+    docker build --progress=plain --iidfile ../api/target/test-image-id -f ../api/Dockerfile.test ../api
+    image=$(cat ../api/target/test-image-id)
 fi
 db=$(docker run --rm -d --network none --tmpfs /var/lib/postgresql \
     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tillweave \
