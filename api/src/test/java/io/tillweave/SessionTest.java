@@ -304,19 +304,25 @@ class SessionTest {
     @Test
     void publishDailyTargets() throws Exception {
         assertEquals("isolated",System.getenv("TW_TEST_CLUSTER"));
-        String company = "c0000000-0000-0000-0000-000000000003";
+        var company = UUID.fromString("c0000000-0000-0000-0000-000000000003");
         var json = new JsonMapper();
         try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"),"tw_migrate","");
              var add = db.prepareStatement("insert into tw.account(login,password_hash) values('publisher',?)");
              var seed = db.createStatement()) {
             add.setString(1,encoder.encode(password));
             add.executeUpdate();
-            seed.executeUpdate("""
-                insert into tw.member(tenant_id,account_id,role,can_publish_targets)
-                select '%1$s',account_id,'HQ',true from tw.account where login='publisher';
-                insert into tw.store_grant select tenant_id,account_id,store_id from tw.store cross join tw.account
-                where tenant_id='%1$s' and login='publisher'
-                """.formatted(company));
+            try (var setup = db.prepareStatement("""
+                    with publisher as (
+                        insert into tw.member(tenant_id,account_id,role,can_publish_targets)
+                        select ?,account_id,'HQ',true from tw.account where login='publisher'
+                        returning tenant_id,account_id
+                    )
+                    insert into tw.store_grant select tenant_id,account_id,store_id
+                    from tw.store join publisher using(tenant_id)
+                    """)) {
+                setup.setObject(1,company);
+                assertEquals(2,setup.executeUpdate());
+            }
             assertEquals(204,send("login","username=publisher&password="+password,csrf()).statusCode());
             var scope = json.readTree(send("session/companies/"+company,"",csrf()).body());
             assertTrue(scope.get("canPublishTargets").asBoolean());
@@ -366,7 +372,6 @@ class SessionTest {
             assertEquals(1,published.get("cells").get(7).get("revision").asInt());
 
             // Advance only the second row's database timestamp to midnight in this isolated fixture.
-            var midnight = UUID.randomUUID();
             seed.executeUpdate("""
                 create function tw.test_midnight() returns trigger language plpgsql as $$
                 begin
@@ -374,12 +379,12 @@ class SessionTest {
                     return new;
                 end $$;
                 create trigger cross_midnight before insert on tw.daily_target for each row
-                when (new.request_id='%s' and new.business_date='2099-01-03')
+                when (new.reason='跨日校验' and new.business_date='2099-01-03')
                 execute function tw.test_midnight()
-                """.formatted(midnight));
-            String crossing = next.replace(second,first)
+                """);
+            String crossing = next.replace(second,first).replace("修订","跨日校验")
                 .replace("\"revision\":1,\"amount\":\"200\"", "\"revision\":0,\"amount\":\"200\"");
-            assertEquals(409,send(post+midnight,crossing,token).statusCode());
+            assertEquals(409,send(post+UUID.randomUUID(),crossing,token).statusCode());
             assertEquals(published,json.readTree(send(view,selection,token).body()));
             try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
                 var a = pool.submit(() -> send(post+UUID.randomUUID(),next,token).statusCode());
@@ -396,19 +401,30 @@ class SessionTest {
                 assertTrue(count.next());
                 assertEquals(2,count.getInt(1));
             }
-            seed.executeUpdate("""
-                insert into tw.store_calendar select tenant_id,store_id,business_date,2,region_id,'{}'
-                from tw.store_calendar where store_id='%s' and business_date='2099-01-02'
-                """.formatted(first));
+            try (var close = db.prepareStatement("""
+                    insert into tw.store_calendar select tenant_id,store_id,business_date,2,region_id,'{}'
+                    from tw.store_calendar where tenant_id=? and store_id=? and business_date='2099-01-02'
+                    """)) {
+                close.setObject(1,company);
+                close.setObject(2,UUID.fromString(first));
+                assertEquals(1,close.executeUpdate());
+            }
             var closed = json.readTree(send(view,selection,token).body()).get("cells").get(1);
             assertEquals("conflict",closed.get("status").asString());
             assertEquals("101.02",closed.get("amount").asString());
-            seed.executeUpdate("delete from tw.store_grant where store_id='"+first+"'");
+            try (var revoke = db.prepareStatement("delete from tw.store_grant where tenant_id=? and store_id=?")) {
+                revoke.setObject(1,company);
+                revoke.setObject(2,UUID.fromString(first));
+                assertEquals(1,revoke.executeUpdate());
+            }
             assertEquals(404,send(original,batch,token).statusCode());
             assertEquals(404,send(history,null,null).statusCode());
             var current = json.readTree(send(root+"/"+second+"/2099-01-03",null,null).body());
             assertEquals(1,current.get("authorized").size());
-            seed.executeUpdate("update tw.member set can_publish_targets=false where tenant_id='"+company+"'");
+            try (var disable = db.prepareStatement("update tw.member set can_publish_targets=false where tenant_id=?")) {
+                disable.setObject(1,company);
+                assertEquals(1,disable.executeUpdate());
+            }
             assertEquals(403,send(view,selection,token).statusCode());
             assertEquals(403,send(original,batch,token).statusCode());
         }
