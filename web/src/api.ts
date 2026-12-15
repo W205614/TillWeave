@@ -23,6 +23,22 @@ export async function postJson<T>(path: string, body: object): Promise<T> {
   })
 }
 
+export async function downloadCsv(path:string,name:string,current:()=>boolean) {
+  const { token } = await request<{ token: string }>('csrf')
+  const response = await fetch('/api/'+path, {
+    method:'POST',headers:{'X-CSRF-TOKEN':token},cache:'no-store'
+  })
+  if (!response.ok) throw new RequestError(response.status)
+  const file = await response.blob()
+  if (!current()) return
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(file)
+  link.download = name
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+
+
 export interface Company { id: string; name: string }
 export interface Store extends Company { code: string }
 export interface Scope { company: string; role: string; stores: Store[]; canRecompute: boolean; canImport: boolean; canConfigureRules: boolean; canPublishTargets: boolean; canSelectWindows: boolean; canHandle: boolean }

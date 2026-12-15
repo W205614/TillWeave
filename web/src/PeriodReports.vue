@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { request, RequestError, type Scope, type Store } from './api'
+import { downloadCsv, request, RequestError, type Scope, type Store } from './api'
 import { lostAccess, stamp, type Published } from './report'
 import { status, type Details } from './daily'
 import { amount, gaps, rate, target, type Calendar, type Period, type RegionRow, type Report } from './period'
@@ -40,12 +40,11 @@ function reset() {
   error.value = ''
 }
 
-async function read<T>(url:string, show:(data:T)=>void) {
+async function run(operation:()=>Promise<void>, exporting=false) {
   busy.value = true
   error.value = ''
   try {
-    const data = await request<T>(url,{signal})
-    if (!signal.aborted) show(data)
+    await operation()
   } catch(e) {
     if (signal.aborted) return
     if (e instanceof RequestError) {
@@ -62,7 +61,7 @@ async function read<T>(url:string, show:(data:T)=>void) {
         return
       }
       if (e.status===413) {
-        error.value = '查询超过 3,100 个门店日，请选择一家门店或更短的周期。'
+        error.value = exporting ? '导出范围超限，请选择更少门店。' : '查询超过 3,100 个门店日，请选择一家门店或更短的周期。'
         return
       }
       if (e.status===400) {
@@ -70,10 +69,25 @@ async function read<T>(url:string, show:(data:T)=>void) {
         return
       }
     }
-    error.value = '未能读取报表，请重试。'
+    error.value = exporting ? '导出失败，请重试。' : '未能读取报表，请重试。'
   } finally {
     busy.value = false
   }
+}
+
+function read<T>(url:string, show:(data:T)=>void) {
+  return run(async ()=>{
+    const data = await request<T>(url,{signal})
+    if (!signal.aborted) show(data)
+  })
+}
+
+function download() {
+  const snapshot = report.value
+  if (!snapshot || busy.value) return
+  return run(()=>downloadCsv(path+'/'+snapshot.trace+'/export',
+    `TillWeave-${snapshot.period}-${snapshot.start}-${snapshot.end}.csv`,
+    ()=>!signal.aborted && report.value===snapshot),true)
 }
 
 function query() {
@@ -198,6 +212,7 @@ onUnmounted(()=>controller.abort())
             <p v-if="gaps(report.total.futureGaps)" class="reason">未来日 · {{ gaps(report.total.futureGaps) }}</p>
           </template>
           <small>{{ stamp(report.generated) }} · 查询编号 {{ report.trace }}</small>
+          <button v-if="report.canExport" class="switch" :disabled="busy" @click="download">导出周期 CSV</button>
         </div>
         <section v-if="report.regions.length" class="regions" aria-label="区域对比">
           <h3>区域对比</h3>

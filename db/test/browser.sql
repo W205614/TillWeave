@@ -2,7 +2,10 @@
 \getenv test_password TW_BROWSER_PASS
 CREATE EXTENSION pgcrypto WITH SCHEMA public;
 UPDATE tw.account SET password_hash=public.crypt(:'test_password',public.gen_salt('bf',10))
-WHERE login IN ('daily_reader','daily_selector','period_reader','period_manager','region_reader');
+WHERE login IN ('daily_reader','daily_selector','daily_peer','period_reader','period_manager','region_reader');
+UPDATE tw.member m SET can_export=a.login='daily_reader',can_import=a.login='daily_peer'
+FROM tw.account a WHERE m.account_id=a.account_id AND a.login IN ('daily_reader','daily_peer')
+    AND m.tenant_id='d0000000-0000-0000-0000-000000000030';
 INSERT INTO tw.account(login,password_hash) VALUES ('viewer',public.crypt(:'test_password',public.gen_salt('bf',10)));
 INSERT INTO tw.member(tenant_id,account_id,role,can_export)
 SELECT tenant_id,account_id,'HQ',name='甲企业' FROM tw.tenant CROSS JOIN tw.account

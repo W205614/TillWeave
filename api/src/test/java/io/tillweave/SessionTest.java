@@ -978,6 +978,13 @@ class SessionTest {
                 var day = path+"?period=DAY&day=2026-12-";
                 verifyRanks(select,day,p2);
                 var pair = json.readTree(send(day+"08",null,null).body());
+                var csv = path+"/"+pair.get("trace").asString()+"/export";
+                var firstCsv = send(csv,"",csrf());
+                assertEquals(200,firstCsv.statusCode());
+                assertTrue(firstCsv.headers().firstValue("Content-Type").orElseThrow().startsWith("text/csv"));
+                assertTrue(firstCsv.body().contains(pair.get("trace").asString()));
+                assertTrue(firstCsv.body().contains("1500.00,1500.00,,0.00,100.00"));
+                assertTrue(firstCsv.body().contains("Asia/Shanghai,3,区域,\"PAIR\",\"双店区\",1,"));
                 var result = pair.get("total").get("progress");
                 assertEquals("100.00",result.get("rate").asString());
                 assertEquals("1500.00",result.get("target").asString());
@@ -995,6 +1002,8 @@ class SessionTest {
                 assertTrue(missing.get("difference").isNull());
                 assertEquals(1,missing.get("gaps").get("PARTIAL").asInt());
                 assertEquals(404,send(calendar,null,null).statusCode());
+                var expired = calendar.substring(0,calendar.indexOf("/stores/"))+"/export";
+                assertEquals(404,send(expired,"",csrf()).statusCode());
                 var original = path+"/"+pair.get("trace").asString()+"/stores/"+p2;
                 try (var close = db.prepareStatement("""
                         insert into tw.store_calendar
@@ -1007,7 +1016,14 @@ class SessionTest {
                 }
                 assertEquals("COMPLETE",json.readTree(send(original.replace(p2,p3),null,null).body())
                     .get("days").get(0).get("status").asString());
-                var revised = json.readTree(send(day+"08",null,null).body()).get("total").get("progress");
+                assertEquals(firstCsv.body(),send(csv,"",csrf()).body());
+                var revisedReport = json.readTree(send(day+"08",null,null).body());
+                var revised = revisedReport.get("total").get("progress");
+                var currentCsv = path+"/"+revisedReport.get("trace").asString()+"/export";
+                var conflict = send(currentCsv,"",csrf());
+                assertEquals(200,conflict.statusCode());
+                assertTrue(conflict.body().contains("TARGET_CONFLICT"));
+                assertFalse(conflict.body().contains("1500.00,1500.00,,0.00,100.00"));
                 assertTrue(revised.get("rate").isNull());
                 assertEquals("1500.00",revised.get("knownTarget").asString());
                 assertEquals(1,revised.get("gaps").get("TARGET_CONFLICT").asInt());
@@ -1018,6 +1034,20 @@ class SessionTest {
                     revoke.setObject(1,UUID.fromString(company));
                     revoke.setObject(2,UUID.fromString(p3));
                     assertEquals(1,revoke.executeUpdate());
+                }
+                for (var export : java.util.List.of(csv,currentCsv)) {
+                    var denied = send(export,"",csrf());
+                    assertEquals(404,denied.statusCode());
+                    assertFalse(denied.body().contains("P3"));
+                    assertFalse(denied.body().contains("1500.00"));
+                }
+                try (var audit = db.prepareStatement("""
+                        select count(*) from tw.audit where action='PERIOD_EXPORTED' and target=?
+                        """)) {
+                    audit.setObject(1,UUID.fromString(pair.get("trace").asString()));
+                    var records = audit.executeQuery();
+                    assertTrue(records.next());
+                    assertEquals(2,records.getInt(1));
                 }
                 assertEquals(404,send(original,null,null).statusCode());
                 assertEquals(404,send(original+"/days/2026-12-08",null,null).statusCode());
@@ -1031,6 +1061,10 @@ class SessionTest {
                 assertEquals("PAIR",limited.get("region").get("code").asString());
                 assertTrue(limited.get("limited").asBoolean());
                 assertTrue(limited.get("rank").isNull());
+                var subsetCsv = send(path+"/"+json.readTree(reduced.body()).get("trace").asString()+"/export","",csrf());
+                assertEquals(200,subsetCsv.statusCode());
+                assertTrue(subsetCsv.body().contains("区域（仅授权范围）"));
+                assertFalse(subsetCsv.body().contains("P3"));
                 assertEquals(1,limited.get("stores").size());
                 var future = json.readTree(send(path+"?period=DAY&day=2099-12-08&store="+p2,null,null).body());
                 assertTrue(future.get("cutoff").isNull());
@@ -1041,6 +1075,8 @@ class SessionTest {
                 assertEquals(204,send(manager,"login","username=period_manager&password="+password,csrf(manager)).statusCode());
                 assertEquals(200,send(manager,select,"",csrf(manager)).statusCode());
                 var own = json.readTree(send(manager,day+"08",null,null).body());
+                assertFalse(own.get("canExport").asBoolean());
+                assertEquals(403,send(manager,path+"/"+own.get("trace").asString()+"/export","",csrf(manager)).statusCode());
                 assertTrue(own.get("regions").isEmpty());
                 assertEquals(1,own.get("stores").size());
                 assertEquals(p2,own.get("stores").get(0).get("store").get("id").asString());
@@ -1051,17 +1087,21 @@ class SessionTest {
                         with extra as (
                             insert into tw.store(tenant_id,region_id,code,name)
                             select tenant_id,region_id,'BULK'||n,'范围'||n
-                            from tw.region cross join generate_series(1,100) n where tenant_id=? and code='CROSS'
+                            from tw.region cross join generate_series(1,500) n where tenant_id=? and code='CROSS'
                             returning tenant_id,store_id
                         )
                         insert into tw.store_grant
                         select tenant_id,account_id,store_id from extra cross join tw.account where login='period_reader'
                         """)) {
                     many.setObject(1,UUID.fromString(company));
-                    assertEquals(100,many.executeUpdate());
+                    assertEquals(500,many.executeUpdate());
                 }
                 assertEquals(413,send(path+"?period=MONTH&day=2026-12-01",null,null).statusCode());
                 assertEquals(200,send(month,null,null).statusCode());
+                var large = json.readTree(send(day+"08",null,null).body());
+                assertTrue(large.get("stores").size()>500);
+                var largeCsv = path+"/"+large.get("trace").asString()+"/export";
+                assertEquals(413,send(largeCsv,"",csrf()).statusCode());
             }
         }
 
@@ -1100,6 +1140,8 @@ class SessionTest {
             assertEquals(204,send(other,"login",login,csrf(other)).statusCode());
             assertEquals(200,send(other,select,"",csrf(other)).statusCode());
             assertEquals(404,send(other,calendar,null,null).statusCode());
+            var csv = path+"/"+week.get("trace").asString()+"/export";
+            assertEquals(404,send(other,csv,"",csrf(other)).statusCode());
             var month = query.replace("WEEK","MONTH");
             var november = json.readTree(send(month.replace("12-01","11-30"),null,null).body());
             assertEquals("900.00",november.get("total").get("progress").get("actual").asString());

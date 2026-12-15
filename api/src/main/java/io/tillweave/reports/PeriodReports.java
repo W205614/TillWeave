@@ -58,7 +58,7 @@ class PeriodReports {
     record StoreResult(Store store, Summary summary) {}
     record Report(UUID trace, Instant generated, LocalDate today, Period period, LocalDate start, LocalDate end,
                   LocalDate cutoff, List<Store> authorized, Summary total, List<StoreResult> stores,
-                  List<RegionRankings.Row> regions) {}
+                  List<RegionRankings.Row> regions, boolean canExport, int definition, String zone) {}
     record CalendarDay(LocalDate day, DailyCoverage.Region region, DailyCoverage.Status status,
                        String net, String target, Integer targetRevision, boolean conflict) {
         static CalendarDay of(RatedDay row) {
@@ -92,7 +92,8 @@ class PeriodReports {
             PeriodTotals.summarize(grouped.get(s),range.cutoff(),today))).toList();
         var report = new Report(UUID.randomUUID(),generated,today,period,range.start(),range.end(),range.cutoff(),
             allowed,PeriodTotals.summarize(days,range.cutoff(),today),rows,
-            actor.role().equals("MANAGER") ? List.of() : regions.read(days,range,today));
+            actor.role().equals("MANAGER") ? List.of() : regions.read(days,range,today),
+            actor.canExport() && !selected.isEmpty(),Overview.DEFINITION,Overview.ZONE.getId());
         frames.save(company,actor,report,days);
         return report;
     }
