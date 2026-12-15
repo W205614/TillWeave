@@ -39,10 +39,10 @@ const guide = ref(false)
 const exporting = ref(false)
 let pending: AbortController | undefined
 
-function updateStatus(id:string,status:string, owner:string|null) {
+function updateStatus(id:string,status:string,owner:string|null,version:number) {
   const alert = report.value?.rows.find(row=>row.alert?.id===id)?.alert
   if (alert && report.value) {
-    Object.assign(alert, {status,owner})
+    Object.assign(alert, {status,owner,version})
     report.value = {...report.value,rows:report.value.rows.slice()}
   }
 }
@@ -270,7 +270,7 @@ onUnmounted(() => {
                    @locate="evidence=$event" @refresh="refresh()" @expired="emit('expired')"/>
       <DeclineHistory v-if="decline?.alert" :alert="decline.alert" :row="decline" :report="report"
                       :company="scope.company" @close="decline=undefined" @expired="emit('expired')"
-                      @updated="(s,o)=>{updateStatus(decline!.alert!.id,s,o);board?.refresh()}" @refresh="decline=undefined; refresh()"/>
+                      @updated="(s,o,v)=>{updateStatus(decline!.alert!.id,s,o,v);board?.refresh()}" @refresh="decline=undefined; refresh()"/>
       <Investigation v-if="selected" :row="selected" :report="report" :company="scope.company"
                      @handle="decline=selected; selected=undefined" @locate="evidence=$event" @refresh="selected=undefined; refresh()"
                      @close="selected = undefined" @expired="emit('expired')"/>

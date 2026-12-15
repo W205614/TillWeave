@@ -113,7 +113,7 @@ if [ "$mode" = web ]; then
     TW_API_ORIGIN="http://$(docker port "$db" 8080/tcp)"
     export TW_API_ORIGIN
     cd ../web
-    npm test -- --grep-invert '补齐后|推进复盘'
+    npm test -- --grep-invert '补齐后|推进复盘|通知接手|@period'
     docker exec "$db" psql -X -U tw_api -f /db/test/assortment.sql
     publish_demo complete --inquiry
     # Actual API and Agent share only an ephemeral test token. Only the provider transport is replaced.
@@ -130,9 +130,12 @@ if [ "$mode" = web ]; then
         -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
         --entrypoint java "$image" -jar target/api-0.1.0-SNAPSHOT.jar)
     unset TW_AGENT_TOKEN
-    TW_TEST_AGENT=$stub npm test -- --grep '补齐后' --output=test-results/complete
-    publish_demo next
+    TW_TEST_AGENT=$stub npm test -- --grep '补齐后|@period' --output=test-results/complete
+    publish_demo complete --notices
+    docker exec "$db" psql -X -U postgres -f /db/test/notices.sql
+    npm test -- --grep 通知接手 --output=test-results/notices
+    publish_demo next --notices
     npm test -- --grep '推进复盘次日' --output=test-results/next
-    publish_demo review
+    publish_demo review --notices
     npm test -- --grep '推进复盘下周' --output=test-results/review
 fi

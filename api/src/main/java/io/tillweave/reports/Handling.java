@@ -54,7 +54,7 @@ class Handling {
                     List<Handler> participants, List<Entry> entries) {}
     record Snapshot(int revision, String conclusion, Instant start) {}
 
-    private UUID store(Member actor, UUID alert) {
+    static UUID store(JdbcClient db, Member actor, UUID alert) {
         actor.require("MANAGER","HQ","REGION","ANALYST");
         return db.sql("""
             select s.store_id from tw.decline d
@@ -71,8 +71,11 @@ class Handling {
         return db.sql("select * from tw.handlers(?)").param(store).query(Handler.class).list();
     }
 
-    private boolean canHandle(Member actor) {
-        return actor.role().equals("MANAGER") || actor.canHandle();
+    static void lockPublication(JdbcClient db, UUID company, UUID store) {
+        // Same order as Worker publication. The input lock also covers pending deliveries.
+        db.sql("select pg_advisory_xact_lock(hashtextextended(?,2))").param(company+":"+store)
+            .query((rs,i) -> true).single();
+        db.sql("select tw.lock_generation(?)").param(store).query(Long.class).single();
     }
 
     @GetMapping("/handling")
@@ -80,7 +83,7 @@ class Handling {
     Timeline read(@PathVariable UUID company, @PathVariable UUID alert, Principal user,
                   HttpSession session, @RequestParam(required=false) Integer before) {
         var actor = access.current(session,user,company);
-        UUID store = store(actor,alert);
+        UUID store = store(db,actor,alert);
         if (before!=null && before<=1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var entries = db.sql("""
             select h.version,h.evidence,h.actor_id,h.owner_id,h.operation,h.status,h.note,
@@ -94,7 +97,7 @@ class Handling {
                     instant(rs,8),rs.getTimestamp(9).toInstant(),instant(rs,10),
                     rs.getObject(11,UUID.class),instant(rs,12));
             }).list();
-        return new Timeline(actor.id(),actor.canAssign(),canHandle(actor),
+        return new Timeline(actor.id(),actor.canAssign(),actor.handlesAlerts(),
             actor.canAssign() ? handlers(store) : List.of(),
             db.sql("select * from tw.participants(?)").param(alert).query(Handler.class).list(),entries);
     }
@@ -112,7 +115,7 @@ class Handling {
     @Transactional
     Review review(@PathVariable UUID company, @PathVariable UUID alert, Principal user, HttpSession session,
                   @RequestParam int version, @RequestParam int revision) {
-        store(access.current(session,user,company),alert);
+        store(db,access.current(session,user,company),alert);
         // Read the action, its frozen evidence and all subsequent observations at one snapshot.
         return db.sql("""
             with basis as (
@@ -216,16 +219,13 @@ class Handling {
     Receipt apply(@PathVariable UUID company, @PathVariable UUID alert, Principal user,
                   HttpSession session, @RequestBody Command request) {
         var actor = access.current(session,user,company);
-        UUID store = store(actor,alert);
+        UUID store = store(db,actor,alert);
         boolean assign = request.operation()==Action.ASSIGN;
-        if (assign ? !actor.canAssign() : !canHandle(actor) || !actor.id().equals(request.owner())) {
+        if (assign ? !actor.canAssign() : !actor.handlesAlerts() || !actor.id().equals(request.owner())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
 
-        // Same order as Worker publication. The input lock also covers pending deliveries.
-        db.sql("select pg_advisory_xact_lock(hashtextextended(?,2))").param(company+":"+store)
-            .query((rs,i) -> true).single();
-        db.sql("select tw.lock_generation(?)").param(store).query(Long.class).single();
+        lockPublication(db,company,store);
         var replay = db.sql("""
             select version,evidence,owner_id,operation,status,note,effective_at,deadline_action,deadline
             from tw.handling where alert_id=? and actor_id=? and request_id=?

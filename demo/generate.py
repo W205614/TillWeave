@@ -16,15 +16,15 @@ FIELDS = {
 }
 
 
-def instant(day, minute):
-    return (datetime.combine(day, time(18), ZONE) + timedelta(minutes=minute)).isoformat()
+def instant(start, minute):
+    return (start + timedelta(minutes=minute)).isoformat()
 
 
-def orders(day, store, minutes, unit):
+def orders(start, store, minutes, unit):
     payments, lines = [], []
     for number, (minute, sku) in enumerate(minutes, 1):
-        key = f"{store}-{day}-{number}"
-        payments.append((key, f"P-{key}", instant(day, minute), unit))
+        key = f"{store}-{start.date()}-{number}"
+        payments.append((key, f"P-{key}", instant(start, minute), unit))
         lines.append((key, "1", sku, 1, unit))
     return payments, lines
 
@@ -40,22 +40,23 @@ def dinner(count, rice, last=False):
 
 def delivery(root, store, offset, count, rice=(0, 0, 0), *, unit=2000, returns=0,
              cross_day=False, shortage=False, stock=100, split=False, partial=False,
-             revision=1):
+             revision=1, start_hour=18):
     day = DAY + timedelta(days=offset)
+    start = datetime.combine(day, time(start_hour), ZONE)
     directory = root / f"{store}-{day}"
     directory.mkdir(parents=True)
     minutes = dinner(count, rice, split)
     if split:
         # A recent timestamp in shard one is insufficient proof of completion.
         minutes[44], minutes[-1] = minutes[-1], minutes[44]
-    payments, lines = orders(day, store, minutes, unit)
-    refunds = [(payments[i][0], f"R-{payments[i][0]}", instant(day, 80 + i), unit)
+    payments, lines = orders(start, store, minutes, unit)
+    refunds = [(payments[i][0], f"R-{payments[i][0]}", instant(start, 80 + i), unit)
                for i in range(returns)]
     if cross_day:
-        refunds.append((f"A-{day - timedelta(days=1)}-1", "R-previous", instant(day, 90), 10000))
-    inventory = [("RICE", instant(day, 0), stock)]
+        refunds.append((f"A-{day - timedelta(days=1)}-1", "R-previous", instant(start, 90), 10000))
+    inventory = [("RICE", instant(start, 0), stock)]
     if shortage:
-        inventory.extend([("RICE", instant(day, 30), 0), ("RICE", instant(day, 70), 20)])
+        inventory.extend([("RICE", instant(start, 30), 0), ("RICE", instant(start, 70), 20)])
     files = []
     for kind, rows in (("payment", payments), ("line", lines),
                        ("refund", refunds), ("inventory", inventory)):
@@ -71,8 +72,8 @@ def delivery(root, store, offset, count, rice=(0, 0, 0), *, unit=2000, returns=0
                 writer.writerow(FIELDS[kind])
                 writer.writerows(chunk)
     manifest = {"source": "demo", "batch": directory.name, "revision": revision,
-                "store": store, "start": instant(day, 0), "end": instant(day, 120),
-                "deadline": instant(day, 135), "files": files}
+                "store": store, "start": instant(start, 0), "end": instant(start, 120),
+                "deadline": instant(start, 135), "files": files}
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 

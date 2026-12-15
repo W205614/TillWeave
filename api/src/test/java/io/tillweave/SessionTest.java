@@ -113,6 +113,62 @@ class SessionTest {
         }
     }
 
+    private String transferredNotices(HttpClient hq, java.sql.Connection db, String hqId, String notices,
+                                      String id, String path) throws Exception {
+        var json = new JsonMapper();
+        var gate = new java.util.concurrent.CyclicBarrier(2);
+        assertTrue(json.readTree(send(notices,null,null).body()).get("items").isEmpty());
+        var refreshed = send(hq,notices,null,null).body();
+        assertEquals(refreshed,send(hq,notices,null,null).body());
+        var reminders = json.readTree(refreshed);
+        assertEquals(2,reminders.get("unread").asInt());
+        assertEquals(2,reminders.get("items").size());
+        assertEquals("assigned",reminders.get("items").get(0).get("kind").asString());
+        assertEquals("overdue",reminders.get("items").get(1).get("kind").asString());
+        assertFalse(refreshed.contains("交班"));
+        assertFalse(refreshed.contains("核实"));
+        String due = notices+"/"+id+"/3/overdue/read?requestId="+UUID.randomUUID();
+        assertEquals(404,send(due,"",csrf()).statusCode());
+        var before = send(hq,path,null,null).body();
+        var readToken = csrf(hq);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> { gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                return send(hq,due,"",readToken); });
+            var b = pool.submit(() -> { gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                return send(hq,due,"",readToken); });
+            assertEquals(200,a.get().statusCode());
+            assertEquals(a.get().body(),b.get().body());
+            var read = json.readTree(a.get().body()).get("readAt");
+            assertFalse(read.isNull());
+            var after = json.readTree(send(hq,notices,null,null).body());
+            assertEquals(1,after.get("unread").asInt());
+            assertEquals(read,after.get("items").get(1).get("readAt"));
+        }
+        assertEquals(409,send(hq,due.replace("/overdue/","/assigned/"),"",csrf(hq)).statusCode());
+        assertEquals(before,send(hq,path,null,null).body());
+        try (var grant = db.prepareStatement("update tw.member set can_handle=? where account_id=?");
+             var store = db.prepareStatement("""
+                 update tw.store set active=? where store_id in (select store_id from tw.decline where alert_id=?)
+                 """)) {
+            grant.setObject(2,UUID.fromString(hqId));
+            grant.setBoolean(1,false);
+            assertEquals(1,grant.executeUpdate());
+            assertEquals(403,send(hq,due,"",csrf(hq)).statusCode());
+            assertEquals(403,send(hq,notices,null,null).statusCode());
+            grant.setBoolean(1,true);
+            assertEquals(1,grant.executeUpdate());
+            store.setObject(2,UUID.fromString(id));
+            store.setBoolean(1,false);
+            assertEquals(1,store.executeUpdate());
+            assertEquals(404,send(hq,due,"",csrf(hq)).statusCode());
+            assertEquals(0,json.readTree(send(hq,notices,null,null).body()).get("unread").asInt());
+            store.setBoolean(1,true);
+            assertEquals(1,store.executeUpdate());
+            assertEquals(1,json.readTree(send(hq,notices,null,null).body()).get("unread").asInt());
+        }
+        return due;
+    }
+
     @Test
     void manualHandling() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
@@ -172,6 +228,15 @@ class SessionTest {
             assertEquals(200,send(hq,path,scheduled,csrf(hq)).statusCode());
             assertEquals(409,send(hq,path,assignment,csrf(hq)).statusCode());
             assertTrue(send(tasks,null,null).body().contains("2099-02-26T13:00:00Z"));
+            String notices = root+"/notices";
+            var assigned = send(notices,null,null);
+            assertEquals(200,assigned.statusCode());
+            assertEquals(1,json.readTree(assigned.body()).get("unread").asInt());
+            assertEquals("assigned",json.readTree(assigned.body()).get("items").get(0).get("kind").asString());
+            assertEquals(403,send(hq,notices,null,null).statusCode());
+            assertEquals(400,send(notices+"?page=-1",null,null).statusCode());
+            assertTrue(json.readTree(send(notices+"?page=1",null,null).body()).get("items").isEmpty());
+            assertEquals(403,send("companies/"+UUID.randomUUID()+"/notices",null,null).statusCode());
             assertTrue(send(hq,tasks+"&owner=captain",null,null).body().contains(id));
             assertFalse(send(tasks+"&owner=*",null,null).body().contains(id));
             String confirm = """
@@ -200,6 +265,7 @@ class SessionTest {
                 update tw.member set can_handle=true where account_id=(select account_id from tw.account where login='triage')
                 """);
             assertEquals(403,send(tasks,null,null).statusCode());
+            assertEquals(403,send(notices,null,null).statusCode());
             String queue = send(hq,tasks,null,null).body();
             assertTrue(queue.contains("\"overdue\":true"));
             assertTrue(queue.contains("\"needsAssignment\":true"));
@@ -215,14 +281,44 @@ class SessionTest {
             assertEquals("2026-01-01T00:00:00Z",moved.get("deadline").asString());
             assertTrue(send(hq,tasks,null,null).body().contains("\"overdue\":true"));
             seed.executeUpdate("update tw.member set active=true where account_id=(select account_id from tw.account where login='captain')");
-            String back = reassign.formatted(UUID.randomUUID(),3,actor).replace("}",",\"deadlineAction\":\"CLEAR\"}");
+            String due = transferredNotices(hq,db,hqId,notices,id,path);
+            assertEquals(200,send(hq,path,reassign.formatted(UUID.randomUUID(),3,actor),csrf(hq)).statusCode());
+            assertEquals(404,send(hq,due,"",csrf(hq)).statusCode());
+            assertEquals(200,send(hq,path,reassign.formatted(UUID.randomUUID(),4,hqId),csrf(hq)).statusCode());
+            var returned = json.readTree(send(hq,notices,null,null).body());
+            assertEquals(1,returned.get("unread").asInt());
+            assertEquals(5,returned.get("items").get(0).get("version").asInt());
+            assertEquals(3,returned.get("items").get(1).get("version").asInt());
+            assertFalse(returned.get("items").get(1).get("readAt").isNull());
+            String reschedule = reassign.formatted(UUID.randomUUID(),5,hqId)
+                .replace("}",",\"deadlineAction\":\"SET\",\"deadline\":\""+deadline+"\"}");
+            assertEquals(200,send(hq,path,reschedule,csrf(hq)).statusCode());
+            assertEquals(404,send(hq,due,"",csrf(hq)).statusCode());
+            var remaining = json.readTree(send(hq,notices,null,null).body()).get("items");
+            assertEquals(1,remaining.size());
+            assertEquals("assigned",remaining.get(0).get("kind").asString());
+            assertEquals(5,remaining.get(0).get("version").asInt());
+            // Advance the new deadline without sleeping or changing the host clock.
+            try (var elapsed = db.prepareStatement("""
+                update tw.handling set deadline='2026-02-01T00:00:00Z' where version=6 and alert_id=?
+                """)) {
+                elapsed.setObject(1,UUID.fromString(id));
+                assertEquals(1,elapsed.executeUpdate());
+            }
+            var changed = json.readTree(send(hq,notices,null,null).body());
+            assertEquals(2,changed.get("unread").asInt());
+            assertEquals("overdue",changed.get("items").get(1).get("kind").asString());
+            assertEquals(6,changed.get("items").get(1).get("version").asInt());
+            assertEquals(404,send(hq,due,"",csrf(hq)).statusCode());
+            String back = reassign.formatted(UUID.randomUUID(),6,actor).replace("}",",\"deadlineAction\":\"CLEAR\"}");
             assertEquals(200,send(hq,path,back,csrf(hq)).statusCode());
+            assertTrue(json.readTree(send(hq,notices,null,null).body()).get("items").isEmpty());
             assertTrue(json.readTree(send(path,null,null).body()).get("entries").get(0).get("deadline").isNull());
             String resolve = """
-                {"request":"%s","evidence":1,"version":4,"operation":"RESOLVE","owner":"%s",
+                {"request":"%s","evidence":1,"version":7,"operation":"RESOLVE","owner":"%s",
                  "note":"补货","effectiveAt":"2026-12-08T21:00:00+08:00"}
                 """.formatted(UUID.randomUUID(),actor);
-            var next = reassign.formatted(UUID.randomUUID(),4,hqId);
+            var next = reassign.formatted(UUID.randomUUID(),7,hqId);
             String current = csrf(), other = csrf(hq);
             int version;
             try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
@@ -233,14 +329,16 @@ class SessionTest {
                 assertEquals(java.util.Set.of(200,409),java.util.Set.of(a.get(),b.get()));
                 if (a.get()==200) {
                     assertEquals(200,send(path,resolve,csrf()).statusCode());
-                    version=5;
+                    version=8;
                 } else {
                     assertEquals(200,send(hq,path,resolve.replace(actor,hqId)
-                        .replace("\"version\":4","\"version\":5"),csrf(hq)).statusCode());
-                    version=6;
+                        .replace("\"version\":7","\"version\":8"),csrf(hq)).statusCode());
+                    version=9;
                 }
             }
             assertFalse(send(tasks,null,null).body().contains(id));
+            assertTrue(json.readTree(send(hq,notices,null,null).body()).get("items").isEmpty());
+            assertTrue(json.readTree(send(notices,null,null).body()).get("items").isEmpty());
             assertFalse(send(tasks+"&bucket=review",null,null).body().contains(id));
             var entries = json.readTree(send(hq,path,null,null).body()).get("entries");
             assertEquals(version,entries.size());
@@ -290,6 +388,7 @@ class SessionTest {
                 assertTrue(unfinished.get(key).get("version").isNull());
             }
             assertTrue(unfinished.get("firstComplete").isNull());
+            assertTrue(json.readTree(send(hq,notices,null,null).body()).get("items").isEmpty());
             var audits = seed.executeQuery("select count(*) from tw.audit where action='DECLINE_CONFIRM'");
             assertTrue(audits.next());
             assertEquals(1,audits.getInt(1));

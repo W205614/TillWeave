@@ -23,11 +23,11 @@ class Membership {
 
     record Company(UUID id, String name) {}
     record Context(UUID company, String role, List<TenantAccess.Store> stores, boolean canRecompute, boolean canImport, boolean canConfigureRules,
-                   boolean canPublishTargets, boolean canSelectWindows) {}
+                   boolean canPublishTargets, boolean canSelectWindows, boolean canHandle) {}
 
     private Context scope(UUID company, TenantAccess.Member actor) {
         return new Context(company,actor.role(),access.stores(actor),actor.canRecompute(),actor.canImport(),
-            actor.canConfigureRules(),actor.canPublishTargets(),actor.canSelectWindows());
+            actor.canConfigureRules(),actor.canPublishTargets(),actor.canSelectWindows(),actor.handlesAlerts());
     }
 
     @GetMapping("/companies")

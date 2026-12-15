@@ -223,6 +223,7 @@ class DailyCoverage {
         }
         boolean complete = status==Status.COMPLETE;
         return new Day(h.store(),h.day(),h.statisticsStart(),h.region(),h.revision(),h.source(),h.sourceVersion(),
-            h.expected(),covered,gaps,status,rows,overlap?h.decision():null,complete?paid:null,complete?refund:null,complete?paid.subtract(refund):null);
+            h.expected(),covered,gaps,status,rows,overlap?h.decision():null,
+            complete?paid:null,complete?refund:null,complete?paid.subtract(refund):null);
     }
 }

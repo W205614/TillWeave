@@ -20,7 +20,7 @@ const end = ref('')
 const controller = new AbortController()
 const actions:Record<string,string> = {
   WINDOW_SELECTION:'核定重叠窗口',PRIMARY_SOURCE_SET:'设置主来源',
-  TARGETS_PUBLISHED:'发布门店日目标',
+  TARGETS_PUBLISHED:'发布门店日目标',NOTICE_READ:'查收通知',
   INQUIRY_OPENED:'创建调查',DECLINE_ASSIGN:'分派告警',DECLINE_CONFIRM:'确认异常',DECLINE_DISMISS:'标记误报',
   DECLINE_RESOLVE:'记录措施',DECLINE_CORRECT:'更正措施',DECLINE_RULE_SCHEDULED:'安排规则',
   RECOMPUTE_REQUESTED:'提交重算',UPLOAD_REQUESTED:'提交导入',UPLOAD_DUPLICATE:'重复导入',

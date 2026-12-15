@@ -14,6 +14,10 @@ import org.springframework.web.server.ResponseStatusException;
 public class TenantAccess {
     public record Member(UUID id, String role, boolean canExport, boolean canRecompute, boolean canImport, boolean canConfigureRules,
                          boolean canAssign, boolean canHandle, boolean canPublishTargets, boolean canSelectWindows) {
+        public boolean handlesAlerts() {
+            return role.equals("MANAGER") || canHandle;
+        }
+
         public void require(String... roles) {
             if (!List.of(roles).contains(role)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);

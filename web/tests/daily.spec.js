@@ -41,7 +41,7 @@ test('按主来源核对全天收付、缺口和重叠，保留时段查询', as
   await expect(page.locator('.overview')).toContainText('cashier')
 })
 
-test('数据员预览并排除交叉时段，经营端仍可下钻', async ({ page }) => {
+test('数据员预览并排除交叉时段，经营端仍可下钻', { tag: '@period' }, async ({ page }) => {
   const button = name => page.getByRole('button',{name,exact:true})
   await page.setViewportSize({width:390,height:900})
   await page.goto('/')

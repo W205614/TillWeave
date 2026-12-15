@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, nextTick, ref } from 'vue'
 import { request, RequestError } from './api'
 import { money, stamp } from './report'
 
@@ -9,11 +9,12 @@ interface Review {
   originalNet:string; updatedNet:string|null
   nextDay:Observation; nextWeek:Observation; firstComplete:Observation|null
 }
-const {company,alert,version,revision} = defineProps<{
-  company:string; alert:string; version:number; revision:number
+const {company,alert,version,revision,focus} = defineProps<{
+  company:string; alert:string; version:number; revision:number; focus?:string
 }>()
 const emit = defineEmits<{expired:[]; refresh:[]}>()
 const result = ref<Review>()
+const panel = ref<HTMLElement>()
 const error = ref('')
 const controller = new AbortController()
 const reasons:Record<string,string> = {
@@ -25,6 +26,10 @@ onMounted(async () => {
     result.value = await request<Review>(
       `companies/${company}/declines/${alert}/review?version=${version}&revision=${revision}`,
       {signal:controller.signal})
+    if (focus==='day' || focus==='week') {
+      await nextTick()
+      panel.value?.querySelector('.target')?.scrollIntoView({block:'center'})
+    }
   } catch (e) {
     if (controller.signal.aborted) return
     if (e instanceof RequestError && [401,403,404].includes(e.status)) emit('expired')
@@ -34,14 +39,15 @@ onMounted(async () => {
 onUnmounted(() => controller.abort())
 </script>
 <template>
-  <div class="review">
+  <div class="review" ref="panel">
     <strong>措施复盘</strong>
     <p v-if="error" role="alert">{{ error }}<button class="switch" @click="emit('refresh')">刷新总览</button></p>
     <p v-else-if="!result">读取观察窗口…</p>
     <template v-else>
       <div>措施 #{{ result.version }} · 生效 {{ stamp(result.effectiveAt) }} 北京时间</div>
       <div>原证据 #{{ result.evidence }} · 当日净销售 {{ money(result.originalNet) }} · 最新 {{ money(result.updatedNet) }}</div>
-      <div class="observation" v-for="(o,label) in {'次日观察':result.nextDay,'下周同日':result.nextWeek}" :key="label">
+      <div class="observation" :class="{target:(focus==='day' && o===result.nextDay) || (focus==='week' && o===result.nextWeek)}"
+           v-for="(o,label) in {'次日观察':result.nextDay,'下周同日':result.nextWeek}" :key="label">
         <strong>{{ label }} · {{ reasons[o.state] }}</strong>
         <div>{{ stamp(o.start) }} 起 · 同一营业时段</div>
         <div v-if="o.net!==null">{{ money(o.net) }} · 较当日最新净销售 {{ money(o.change) }}</div>
@@ -55,6 +61,7 @@ onUnmounted(() => controller.abort())
 </template>
 <style scoped>
 .review {margin:14px 0;padding:16px;border-radius:10px;background:#f4f6fc}
+.observation.target {border-left:3px solid #514ee3;padding-left:10px}
 .observation {padding:12px 0;border-top:1px solid #dfe3f1;margin-top:10px}
 small {display:block;margin-top:8px}
 </style>
