@@ -29,7 +29,7 @@ class Tasks {
     record Task(Store store, LocalDate day, LocalDate baselineDay, String source, LocalTime start,
                 LocalTime end, Overview.Alert alert, String difference, boolean today,
                 LocalDate firstComplete, boolean nextDay, boolean nextWeek) {}
-    record Page(List<Task> items, boolean more) {}
+    record Page(List<Store> authorized, List<Task> items, boolean more) {}
 
     @GetMapping
     @Transactional
@@ -44,9 +44,10 @@ class Tasks {
                 || day!=null && (day.getYear()<1 || day.getYear()>9999)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        var ids = access.stores(actor).stream().map(Store::id).toList();
+        var allowed = access.stores(actor);
+        var ids = allowed.stream().map(Store::id).toList();
         if (store!=null && !ids.contains(store)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        if (ids.isEmpty()) return new Page(List.of(),false);
+        if (ids.isEmpty()) return new Page(allowed,List.of(),false);
         // Use the latest action and current evidence together. A review needs an eligible observation,
         // not just elapsed calendar time since the action.
         var items = db.sql("""
@@ -98,6 +99,6 @@ class Tasks {
                         rs.getString(11),rs.getInt(12)),Declines.yuan(rs.getString(13)),rs.getBoolean(14),
                     rs.getObject(15,LocalDate.class),rs.getBoolean(16),rs.getBoolean(17));
             }).list();
-        return new Page(items.stream().limit(20).toList(),items.size()>20);
+        return new Page(allowed,items.stream().limit(20).toList(),items.size()>20);
     }
 }

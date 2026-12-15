@@ -91,6 +91,7 @@ def process(conn, lease):
         versions = publish_locked(conn, lease.tenant, candidates)
         state = "waiting" if receipt.missing else "succeeded"
         outcome = {"batch": data["batch"], "revision": data["revision"],
+                   "store": store, "source": data["source"], "start": data["start"], "end": data["end"],
                    "delivery": str(receipt.delivery_id), "version": str(versions[current]),
                    "missing": list(receipt.missing), "late": receipt.late}
         finish(conn, lease, state, outcome)

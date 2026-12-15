@@ -25,5 +25,5 @@ export async function postJson<T>(path: string, body: object): Promise<T> {
 
 export interface Company { id: string; name: string }
 export interface Store extends Company { code: string }
-export interface Scope { company: string; role: string; stores: Store[]; canRecompute: boolean; canImport: boolean; canConfigureRules: boolean }
+export interface Scope { company: string; role: string; stores: Store[]; canRecompute: boolean; canImport: boolean; canConfigureRules: boolean; canPublishTargets: boolean; canSelectWindows: boolean }
 export interface Account { login: string; accountId: string }

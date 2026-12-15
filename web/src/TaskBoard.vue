@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope, type Store } from './api'
-import { money, progress, windowLabel, type Alert, type Report } from './report'
+import { lostAccess, money, progress, windowLabel, type Alert, type Report } from './report'
 import DeclineHistory from './DeclineHistory.vue'
 
 type Task = Pick<Report,'day'|'baselineDay'|'source'|'start'|'end'> & {
@@ -17,7 +17,8 @@ const day = ref('')
 const store = ref('')
 const owner = ref('')
 const status = ref('')
-const result = shallowRef<{items:Task[];more:boolean}>()
+type Page = {authorized:Store[];items:Task[];more:boolean}
+const result = shallowRef<Page>()
 const selected = shallowRef<Task>()
 const page = ref(0)
 const busy = ref(false)
@@ -35,9 +36,10 @@ async function load(index=0) {
   error.value = ''
   busy.value = true
   try {
-    const data = await request<{items:Task[];more:boolean}>(
+    const data = await request<Page>(
       'companies/'+scope.company+'/declines/tasks?'+params,{signal:controller.signal})
     if (controller.signal.aborted) return
+    if (lostAccess(result.value?.authorized ?? scope.stores,data.authorized)) return emit('expired')
     result.value = data
     page.value = index
   } catch (e) {
@@ -78,7 +80,7 @@ onUnmounted(() => pending?.abort())
         <label>告警日期<input v-model="day" type="date"></label>
         <label>任务门店<select v-model="store">
           <option value="">全部授权</option>
-          <option v-for="s in scope.stores" :value="s.id" :key="s.id">{{ s.name }} · {{ s.code }}</option>
+          <option v-for="s in result?.authorized ?? scope.stores" :value="s.id" :key="s.id">{{ s.name }} · {{ s.code }}</option>
         </select></label>
         <label>负责人账号<input v-model.trim="owner" maxlength="64" placeholder="全部，* 查未分派"></label>
         <label v-if="bucket!=='review'">处理状态<select v-model="status">

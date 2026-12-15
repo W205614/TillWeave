@@ -114,6 +114,59 @@ class Overview {
         return (end.equals(LocalTime.MIDNIGHT) ? day.plusDays(1) : day).atTime(end).atZone(ZONE).toOffsetDateTime();
     }
 
+    private TenantAccess.Member authorize(UUID company, Principal user, HttpSession session) {
+        var actor = access.current(session,user,company);
+        actor.require("HQ","REGION","MANAGER","ANALYST");
+        return actor;
+    }
+
+    private List<Store> select(List<Store> allowed, UUID store) {
+        if (store==null) return allowed;
+        var selected = allowed.stream().filter(s -> s.id().equals(store)).toList();
+        if (selected.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return selected;
+    }
+
+    record Published(String source, LocalDate day, LocalTime start, LocalTime end, int stores) {}
+    record Directory(LocalDate today, List<Store> authorized, List<Published> windows, boolean more) {}
+
+    @GetMapping("/overview/windows")
+    @Transactional
+    Directory windows(@PathVariable UUID company, Principal user, HttpSession session,
+                      @RequestParam(required=false) LocalDate day, @RequestParam(required=false) UUID store,
+                      @RequestParam(defaultValue="") String q, @RequestParam(defaultValue="0") int page) {
+        var allowed = access.stores(authorize(company,user,session));
+        if (page<0 || !q.matches("[A-Za-z0-9_-]{0,80}") ||
+                day!=null && (day.getYear()<2 || day.getYear()>9999)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        var ids = select(allowed,store).stream().map(Store::id).toList();
+        var now = ZonedDateTime.now(ZONE);
+        var today = now.toLocalDate();
+        if (ids.isEmpty()) return new Directory(today,allowed,List.of(),false);
+        var date = day==null ? today : day;
+        // Multiple revisions of a window count as one publication per authorized store.
+        var windows = db.sql("""
+            select source,starts_at,ends_at,count(distinct store_id) as stores
+            from tw.metric_version
+            where store_id in (:ids) and definition=:definition and strpos(source,:q)>0
+              and (:history or starts_at>=:first) and starts_at<:until
+            group by source,starts_at,ends_at
+            order by (starts_at at time zone 'Asia/Shanghai')::date desc,
+                     (ends_at<=:now) desc,stores desc,starts_at desc,ends_at desc,source
+            limit 21 offset :skip
+            """).param("ids",ids).param("definition",DEFINITION).param("q",q)
+            .param("history",day==null).param("first",date.atStartOfDay(ZONE).toOffsetDateTime())
+            .param("until",date.plusDays(1).atStartOfDay(ZONE).toOffsetDateTime())
+            .param("now",now.toOffsetDateTime()).param("skip",20L*page)
+            .query((rs,i) -> {
+                var start = rs.getTimestamp(2).toInstant().atZone(ZONE);
+                var end = rs.getTimestamp(3).toInstant().atZone(ZONE);
+                return new Published(rs.getString(1),start.toLocalDate(),start.toLocalTime(),end.toLocalTime(),rs.getInt(4));
+            }).list();
+        return new Directory(today,allowed,windows.stream().limit(20).toList(),windows.size()>20);
+    }
+
     @GetMapping("/overview")
     @Transactional
     Report overview(@PathVariable UUID company, Principal user, HttpSession session,
@@ -122,8 +175,7 @@ class Overview {
                     @RequestParam(defaultValue="demo") String source,
                     @RequestParam(defaultValue="18:00") LocalTime start,
                     @RequestParam(defaultValue="20:00") LocalTime end) {
-        var actor = access.current(session,user,company);
-        actor.require("HQ","REGION","MANAGER","ANALYST");
+        var actor = authorize(company,user,session);
         if (!source.matches("[A-Za-z0-9_-]{1,80}")
                 || (!end.equals(LocalTime.MIDNIGHT) && !start.isBefore(end))
                 || start.getNano()!=0 || end.getNano()!=0
@@ -131,8 +183,7 @@ class Overview {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         var allowed = access.stores(actor);
-        var stores = allowed.stream().filter(s -> store == null || s.id().equals(store)).toList();
-        if (store != null && stores.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var stores = select(allowed,store);
         var ids = stores.stream().map(Store::id).toList();
         if (day == null && !ids.isEmpty()) {
             day = db.sql("""

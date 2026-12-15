@@ -4,11 +4,15 @@ import { request, RequestError, type Scope } from './api'
 import TaskBoard from './TaskBoard.vue'
 import FollowUp from './FollowUp.vue'
 import DeclineHistory from './DeclineHistory.vue'
-import { conclusions, progress, money, windowLabel, stamp, status, type Report, type Row } from './report'
+import {
+  conclusions, progress, lostAccess, money, windowLabel, stamp, status,
+  type Published, type Report, type Row, type WindowDirectory
+} from './report'
 import InquiryCard from './InquiryCard.vue'
 import Investigation from './Investigation.vue'
 import MetricGuide from './MetricGuide.vue'
 import Trend from './Trend.vue'
+import WindowPicker from './WindowPicker.vue'
 
 const { scope } = defineProps<{ scope: Scope }>()
 const emit = defineEmits<{ expired: [] }>()
@@ -20,10 +24,12 @@ const choices = shallowRef(scope.stores)
 const loading = ref(false)
 const error = ref('')
 const day = ref('')
-const source = ref('demo')
+const source = ref('')
+const picker = ref(false)
+const notice = ref('')
 const store = ref('')
-const start = ref('18:00')
-const end = ref('20:00')
+const start = ref('')
+const end = ref('')
 const filters = ref(false)
 const guide = ref(false)
 const exporting = ref(false)
@@ -67,19 +73,61 @@ async function download() {
   }
 }
 
-async function refresh() {
+function useWindow(item: Published) {
+  day.value = item.day
+  start.value = item.start
+  end.value = item.end
+  source.value = item.source
+}
+
+function choose(item: Published, location: string) {
+  picker.value = false
+  store.value = location
+  useWindow(item)
+  refresh()
+}
+
+async function refresh(mode: 'latest' | 'today' | 'manual' = 'manual') {
   pending?.abort()
   report.value = undefined
   loading.value = true
   error.value = ''
-  const query = new URLSearchParams({ source: source.value, start: start.value, end: end.value })
-  if (day.value) query.set('day',day.value)
-  if (store.value) query.set('store',store.value)
+  notice.value = ''
+  const base = `companies/${scope.company}/overview`
   const controller = pending = new AbortController()
   const { signal } = controller
   try {
-    const data = await request<Report>(`companies/${scope.company}/overview?${query}`, { signal })
+    const query = new URLSearchParams()
+    if (store.value) query.set('store',store.value)
+    if (mode !== 'manual') {
+      const list = await request<WindowDirectory>(`${base}/windows?${query}`, { signal })
+      if (signal.aborted) return
+      if (lostAccess(choices.value,list.authorized)) return emit('expired')
+      choices.value = list.authorized
+      if (!choices.value.length) {
+        notice.value = '当前没有可访问的门店。'
+        return
+      }
+      const latest = list.windows[0]
+      if (!latest || latest.day !== list.today) {
+        notice.value = `今天（${list.today}）所选门店暂无已发布时段。`
+        if (!latest || mode === 'today') {
+          day.value = list.today
+          filters.value = true
+          notice.value += latest ? '可按来源和时段查询缺口。' : '暂无历史发布记录，可手动输入查询条件。'
+          return
+        }
+        notice.value += '下方显示最近的历史时段。'
+      }
+      useWindow(latest)
+    }
+    query.set('source',source.value)
+    query.set('start',start.value)
+    query.set('end',end.value)
+    if (day.value) query.set('day',day.value)
+    const data = await request<Report>(`${base}?${query}`, { signal })
     if (signal.aborted) return
+    if (lostAccess(choices.value,data.authorized)) return emit('expired')
     day.value = data.day
     choices.value = data.authorized
     report.value = data
@@ -99,7 +147,7 @@ async function refresh() {
     if (!signal.aborted) loading.value = false
   }
 }
-onMounted(refresh)
+onMounted(() => refresh('latest'))
 onUnmounted(() => {
   pending?.abort()
   report.value = undefined
@@ -114,7 +162,14 @@ onUnmounted(() => {
       <button class="filter-toggle" :aria-expanded="filters" @click="filters = !filters">筛选</button>
     </header>
     <TaskBoard ref="board" :scope="scope" @expired="emit('expired')" @updated="updateStatus"/>
-    <form class="controls" :class="{ expanded: filters }" @submit.prevent="refresh">
+    <div class="shortcuts">
+      <button class="switch" :disabled="loading" @click="picker=true">选择已发布时段</button>
+      <button class="switch" :disabled="loading" @click="refresh('today')">查看今天</button>
+      <button class="switch" :disabled="loading" @click="refresh('latest')">最近时段</button>
+    </div>
+    <WindowPicker v-if="picker" :company="scope.company" :stores="choices" :store="store" :day="day"
+                  @choose="choose" @close="picker=false" @expired="emit('expired')"/>
+    <form class="controls" :class="{ expanded: filters }" :inert="loading" @submit.prevent="refresh()">
       <label>营业日<input type="date" v-model="day"></label>
       <label>门店<select v-model="store">
         <option value="">全部授权门店</option>
@@ -127,6 +182,7 @@ onUnmounted(() => {
     </form>
     <p v-if="loading" aria-live="polite">正在获取经营数据…</p>
     <p v-if="error" role="alert">{{ error }}</p>
+    <p v-else-if="notice && !loading" class="as-of" role="status">{{ notice }}</p>
     <template v-if="report">
       <p v-if="report.overLimit" class="gap">门店数超过导出上限，请缩小范围</p>
       <div class="summary">
@@ -219,6 +275,9 @@ onUnmounted(() => {
 <style>
 .overview { margin-top:20px; font-size:15px; font-variant-numeric:tabular-nums }
 .workspace .overview h2 { margin:0; font-size:24px }
+.shortcuts { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px }
+.shortcuts button { font-size:14px; padding:10px 12px }
+.as-of { color:#934705; margin:14px 0; font-size:14px }
 .controls { display:flex; width:100%; gap:12px; flex-wrap:wrap; align-items:end; margin-top:16px }
 .controls label { margin:0; color:#545b72; font-size:14px; flex:auto; min-width:0 }
 .controls input,.controls select { font:inherit; font-weight:400; font-size:15px; height:44px; padding:0 10px; color:#191d31;
@@ -258,6 +317,7 @@ summary { cursor:pointer; padding:6px 0 }
 }
 @media(max-width:767px) {
   .overview { margin-top:12px; font-size:14px }
+  .shortcuts button { padding:10px 8px; font-size:13px }
   .workspace .overview h2 { font-size:20px }
   .workspace .panel h2 { font-size:16px }
   .panel { padding:14px; margin-bottom:12px }

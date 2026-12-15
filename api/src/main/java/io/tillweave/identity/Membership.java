@@ -22,7 +22,13 @@ class Membership {
     }
 
     record Company(UUID id, String name) {}
-    record Context(UUID company, String role, List<TenantAccess.Store> stores, boolean canRecompute, boolean canImport, boolean canConfigureRules) {}
+    record Context(UUID company, String role, List<TenantAccess.Store> stores, boolean canRecompute, boolean canImport, boolean canConfigureRules,
+                   boolean canPublishTargets, boolean canSelectWindows) {}
+
+    private Context scope(UUID company, TenantAccess.Member actor) {
+        return new Context(company,actor.role(),access.stores(actor),actor.canRecompute(),actor.canImport(),
+            actor.canConfigureRules(),actor.canPublishTargets(),actor.canSelectWindows());
+    }
 
     @GetMapping("/companies")
     List<Company> companies(Principal user) {
@@ -34,7 +40,7 @@ class Membership {
     @Transactional
     Context select(@PathVariable UUID company, Principal user, HttpSession session) {
         var member = access.resolve(user, company);
-        var context = new Context(company,member.role(),access.stores(member),member.canRecompute(),member.canImport(),member.canConfigureRules());
+        var context = scope(company,member);
         session.setAttribute("company", company);
         return context;
     }
@@ -43,6 +49,6 @@ class Membership {
     @Transactional
     Context context(@PathVariable UUID company, Principal user, HttpSession session) {
         var actor = access.current(session, user, company);
-        return new Context(company,actor.role(),access.stores(actor),actor.canRecompute(),actor.canImport(),actor.canConfigureRules());
+        return scope(company,actor);
     }
 }
