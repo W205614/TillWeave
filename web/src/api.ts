@@ -10,12 +10,12 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   return response.status === 204 ? undefined as T : response.json()
 }
 
-export async function post<T>(path: string, body?: URLSearchParams): Promise<T> {
+export async function post<T>(path: string, body?: URLSearchParams | FormData): Promise<T> {
   const { token } = await request<{ token: string }>('csrf')
   return request<T>(path, { method: 'POST', body, headers: { 'X-CSRF-TOKEN': token } })
 }
 
 export interface Company { id: string; name: string }
 export interface Store extends Company { code: string }
-export interface Scope { company: string; role: string; stores: Store[]; canRecompute: boolean }
+export interface Scope { company: string; role: string; stores: Store[]; canRecompute: boolean; canImport: boolean }
 export interface Account { login: string; accountId: string }

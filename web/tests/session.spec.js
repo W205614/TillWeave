@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
 
 for (const width of [1440, 1024, 768, 390, 360]) {
   test(`会话与门店范围 ${width}`, async ({ page }) => {
@@ -109,6 +111,64 @@ for (const width of [1440,390]) {
     await page.screenshot({ path:`test-results/recompute-${width}.png` })
   })
 }
+
+test('真实补传期间旧总览导出保持原版本', async ({ page, browser }, info) => {
+  test.setTimeout(60000)
+  const files = info.outputPath('fixture')
+  execFileSync('python',['-m','demo.generate',files,'--stage','complete'],{ cwd:'..' })
+  const root = join(files,'first','B-2026-12-08')
+  const manifest = join(root,'manifest.json')
+  const payment = join(root,'payment-1.csv')
+  const other = ['line-1.csv','refund-1.csv','inventory-1.csv'].map(f => join(root,f))
+  await page.goto('/')
+  await page.getByLabel('账号').fill('viewer')
+  await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
+  await page.getByRole('button', { name:'登录' }).click()
+  await page.getByRole('button', { name:'甲企业' }).click()
+  await expect(page.getByText('可比门店 1/2')).toBeVisible()
+  const ops = await browser.newPage({ viewport:{width:390,height:844} })
+  await ops.goto('/')
+  await ops.getByLabel('账号').fill('uploader')
+  await ops.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
+  await ops.getByRole('button', { name:'登录' }).click()
+  await ops.getByRole('button', { name:'甲企业' }).click()
+  await expect(ops.getByText('窗口重算')).toHaveCount(0)
+  await ops.getByText('下载空白模板与填写说明').click()
+  const template = ops.waitForEvent('download')
+  await ops.getByText('manifest.json',{exact:true}).click()
+  expect(JSON.parse(await readFile(await (await template).path(),'utf8')).store).toBe('B')
+  await ops.getByText('下载空白模板与填写说明').click()
+  async function submit(payload) {
+    await ops.getByLabel('选择清单和分片').setInputFiles(payload)
+    const sent = ops.waitForResponse(r => r.url().includes('/uploads/') && r.request().method()==='POST')
+    await ops.getByRole('button',{name:'提交导入'}).click()
+    expect((await sent).status()).toBe(202)
+  }
+  await submit([
+    {name:'manifest.json',mimeType:'application/json',buffer:await readFile(manifest)},
+    {name:'payment-1.csv',mimeType:'text/csv',buffer:Buffer.from((await readFile(payment,'utf8')).replace('2000','oops'))}
+  ])
+  const last = ops.locator('article').first()
+  await expect(last).toContainText('第 2 行',{timeout:12000})
+  await submit([manifest,payment,...other])
+  await expect(last).toContainText('当次缺片',{timeout:12000})
+  await expect(last).toContainText('payment-2.csv')
+  await submit([manifest,join(root,'payment-2.csv'),join(root,'line-2.csv')])
+  await expect(last).toContainText('发布完成',{timeout:12000})
+  await submit([manifest,join(root,'line-2.csv'),join(root,'payment-2.csv')])
+  await expect(ops.getByRole('status')).toContainText('内容重复')
+  await expect(ops.locator('article')).toHaveCount(3)
+  expect(await ops.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await ops.screenshot({path:'test-results/uploads-390.png',fullPage:true})
+  await ops.close()
+  const before = page.waitForEvent('download')
+  await page.getByRole('button',{name:'导出 CSV'}).click()
+  expect(await readFile(await (await before).path(),'utf8')).toContain('1/2,1400.00,140.00,1260.00')
+  await page.getByRole('button',{name:'查询'}).click()
+  await expect(page.getByText('可比门店 2/2')).toBeVisible()
+  await expect(page.locator('.legend')).toContainText('本期 ¥3,060')
+  await expect(page.locator('.legend')).toContainText('上周 ¥3,760')
+})
 
 test('补齐后两期同时纳入 B 店', async ({ page }) => {
   await page.goto('/')
