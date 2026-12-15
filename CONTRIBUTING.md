@@ -12,6 +12,8 @@ API 使用 Java 21、Maven、Spring Boot 4.2.0 与 PostgreSQL JDBC。运行 `sh 
 
 当前登录限额为每个服务实例每分钟每个直接连接地址 20 次，不信任客户端转发头。反向代理接入时需复核实际客户端地址、限额、HTTPS 与 Secure Cookie。
 
+迁移 008 增加成员和审计表。用 `sh db/test.sh api` 验证一次性平台初始化、企业管理与授权拒绝。需要本地应用包时，在上述集成测试通过后执行 `mvn -f api/pom.xml -Dtest=PasswordTest package`。该打包命令仅运行密码和限流单元测试。平台初始化见 [README](README.md)，只对目标环境显式执行。
+
 Compose 开发环境按 [README](README.md) 启动，已包含初始化步骤。使用 Docker Compose v2.30+ 和 OpenSSL 运行 `sh db/test-compose.sh`，无需提供机密。脚本使用随机项目名和独立卷，重建容器后检查数据，再故意修改容器内的迁移副本。预期迁移退出 3，探测服务保持未启动，测试整体退出 0。测试移除本次容器和网络，保留输出所列的合成数据卷。
 
 仅在专用新集群的目标库由管理员一次性执行 `psql -X -f db/bootstrap.sql`。该脚本创建集群角色并限制目标库的默认权限。三个角色初始无口令，使用远程连接前通过安全通道分别配置认证。请勿在共享集群使用。
