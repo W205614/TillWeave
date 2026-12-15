@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope, type Store } from './api'
 import { lostAccess, money, progress, stamp, windowLabel, type Alert, type Report } from './report'
 import DeclineHistory from './DeclineHistory.vue'
+import Notices, {type Notice} from './Notices.vue'
 
 type Task = Pick<Report,'day'|'baselineDay'|'source'|'start'|'end'> & {
   store:Store; alert:Alert; difference:string; today:boolean
@@ -10,7 +11,7 @@ type Task = Pick<Report,'day'|'baselineDay'|'source'|'start'|'end'> & {
   firstComplete:string|null; nextDay:boolean; nextWeek:boolean
 }
 const { scope } = defineProps<{ scope:Scope }>()
-const emit = defineEmits<{expired:[]; updated:[id:string,status:string,owner:string|null]}>()
+const emit = defineEmits<{expired:[]; updated:[id:string,status:string,owner:string|null,version:number]}>()
 const tabs = {open:'全部未结',today:'今日未结',past:'过去未结',review:'可复盘'}
 const expanded = ref(scope.role==='MANAGER')
 const bucket = ref<keyof typeof tabs>('open')
@@ -20,7 +21,8 @@ const owner = ref('')
 const status = ref('')
 type Page = {authorized:Store[];items:Task[];more:boolean}
 const result = shallowRef<Page>()
-const selected = shallowRef<Task>()
+const selected = shallowRef<Task|Notice>()
+const notices = ref<InstanceType<typeof Notices>>()
 const page = ref(0)
 const busy = ref(false)
 const error = ref('')
@@ -53,14 +55,15 @@ async function load(index=0) {
   }
 }
 
-function sync(state:string,login:string|null) {
-  const task = selected.value!
-  if (task.alert.status===state && task.alert.owner===login) return
-  emit('updated',task.alert.id,state,login)
-  load(page.value)
+function sync(state:string,login:string|null,version:number) {
+  emit('updated',selected.value!.alert.id,state,login,version)
+  refresh()
 }
 
-function refresh() { load(page.value) }
+function refresh() {
+  notices.value?.refresh()
+  load(page.value)
+}
 defineExpose({refresh})
 onMounted(() => load())
 onUnmounted(() => pending?.abort())
@@ -68,9 +71,11 @@ onUnmounted(() => pending?.abort())
 
 <template>
   <div class="board">
-    <button class="switch" :aria-expanded="expanded" @click="expanded=!expanded; refresh()">
+    <button class="switch" :aria-expanded="expanded" @click="expanded=!expanded; load(page)">
       跨日工作台 {{ expanded ? '−' : '+' }}
     </button>
+    <Notices v-if="scope.canHandle" ref="notices" :scope="scope" @expired="emit('expired')"
+      @visit="selected=$event"/>
     <div class="panel" v-if="expanded" :aria-busy="busy">
       <small>{{ scope.role==='MANAGER' ? '本人负责及本店可接手的未分派告警' : '授权范围内的有效告警' }} · 北京时间</small>
       <nav aria-label="任务分类">
@@ -110,7 +115,8 @@ onUnmounted(() => pending?.abort())
       </template>
     </div>
     <DeclineHistory v-if="selected" :company="scope.company" :row="selected" :report="selected"
-      :alert="selected.alert" @close="selected=undefined" @updated="sync" @expired="emit('expired')"
+      :alert="selected.alert" :focus="'kind' in selected ? selected.kind : undefined"
+      @close="selected=undefined" @updated="sync" @expired="emit('expired')"
       @refresh="selected=undefined; refresh()"/>
   </div>
 </template>

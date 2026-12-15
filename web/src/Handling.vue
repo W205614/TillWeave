@@ -13,10 +13,10 @@ interface Timeline {
   actor:string; canAssign:boolean; canHandle:boolean; handlers:{id:string; login:string}[]
   participants:{id:string; login:string}[]; entries:Entry[]
 }
-const {company, alert, store, day, start} = defineProps<{
-  company:string; alert:Alert; store:string; day:string; start:string
+const {company, alert, store, day, start, focus} = defineProps<{
+  company:string; alert:Alert; store:string; day:string; start:string; focus?:string
 }>()
-const emit = defineEmits<{expired:[]; refresh:[]; updated:[status:string,owner:string|null]}>()
+const emit = defineEmits<{expired:[]; refresh:[]; updated:[status:string,owner:string|null,version:number]}>()
 const path = `companies/${company}/declines/${alert.id}/handling`
 const abort = new AbortController()
 const data = ref<Timeline>()
@@ -94,7 +94,11 @@ async function read(older=false) {
           ' · '+conclusions[current!.latestConclusion]
       }
       data.value = result
-      emit('updated',state.value,latest.value ? name(latest.value.owner) : null)
+      const version = latest.value?.version ?? 0
+      if (focus && !result.canHandle) return emit('expired')
+      if (version!==alert.version) {
+        emit('updated',state.value,latest.value ? name(latest.value.owner) : null,version)
+      }
     }
   } catch (e) { fail(e) }
   finally { busy.value = false }
@@ -199,7 +203,7 @@ onUnmounted(() => abort.abort())
         </div>
       </template>
       <Review v-if="latest && state==='RESOLVED' && !operation && !conflict" :key="latest.version"
-              :company="company" :alert="alert.id" :version="latest.version" :revision="alert.revision"
+              :focus="focus" :company="company" :alert="alert.id" :version="latest.version" :revision="alert.revision"
               @expired="emit('expired')" @refresh="emit('refresh')"/>
       <div v-for="entry in data.entries" :key="entry.version" class="event">
         <strong>#{{ entry.version }} {{ actions[entry.operation] }} · {{ name(entry.actor) }}</strong>
