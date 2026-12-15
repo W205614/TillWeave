@@ -678,14 +678,20 @@ for (const stage of ['次日','下周']) {
       await expect(board.getByRole('button',{name:'可复盘'})).toHaveAttribute('aria-pressed','true')
       return
     }
-    await expect(review).toContainText('¥1,900 · 较当日最新净销售 ¥640')
+    const finished = Date.now() >= Date.parse('2026-12-15T20:00:00+08:00')
+    if (finished) {
+      await expect(review).toContainText('¥1,900 · 较当日最新净销售 ¥640')
+    } else {
+      await expect(review).toContainText('下周同日 · 等待发布')
+      await expect(review).not.toContainText('¥1,900')
+    }
     await page.getByRole('button',{name:'更正措施'}).click()
     await page.getByLabel('处理措施').fill('实际补货延后')
     await page.getByLabel('生效时间（北京时间）').fill('2026-12-09T18:30')
     await page.getByRole('button',{name:'提交更正措施'}).click()
     await expect(review).toContainText('窗口始于措施生效前，不计入观察')
     await expect(review).not.toContainText('¥1,600')
-    await expect(review).toContainText('生效后首个完整时段 · 2026/12/15')
+    await expect(review).toContainText(finished ? '生效后首个完整时段 · 2026/12/15' : '生效后首个完整时段 · 等待完整数据')
     await expect(page.getByText('晚高峰前核对招牌饭备货')).toBeVisible()
   })
 }

@@ -142,7 +142,7 @@ Worker 在发布指标的同一事务内检查本期和受影响的下周窗口�
 
 在已处理的告警中核对原证据、当日最新净销售和措施生效时间。次日观察与下周同日均取原营业日对应的同店、同来源、同一时段和原指标口径。只列生效后完整可比的金额，同时查找首个符合条件的后续时段。未发布、输入过期、缺数及早于生效时间的窗口分别标明状态。变化不能解释为措施净收益。
 
-`GET /api/companies/{company}/declines/{alert}/review?version=3&revision=1` 中 version 为当前人工版本，revision 为当前告警证据修订号。响应包含生效时间、处理时证据修订号、次日 nextDay、下周 nextWeek 和首个完整窗口 firstComplete。冲突返回 409，未处理或超出范围的对象返回 404。
+`GET /api/companies/{company}/declines/{alert}/review?version=3&revision=1` 中 version 为当前人工版本，revision 为当前告警证据修订号。响应包含生效时间、处理时证据修订号、次日 nextDay、下周 nextWeek 和首个完整窗口 firstComplete。只采纳查询时已结束的观察窗口。提前发布的次日或下周数据仍显示等待发布，不提供观察版本或金额，也不计入调查证据。冲突返回 409，未处理或超出范围的对象返回 404。
 
 ## 调查范围
 
