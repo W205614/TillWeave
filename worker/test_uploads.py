@@ -71,6 +71,40 @@ class Uploads(unittest.TestCase):
             return self.conn.execute("SELECT result FROM tw.upload WHERE upload_id=%s",
                                      (job,)).fetchone()[0]
 
+    def accepted(self, source, at, **options):
+        job = self.enqueue(source, **options)
+        with psycopg.connect(user="tw_migrate") as db:
+            db.execute("UPDATE tw.upload SET created_at=%s WHERE upload_id=%s",
+                       (f"2026-12-08 {at}+08", job))
+        return job
+
+    def test_acceptance_time_survives_queue_and_retry(self):
+        job = self.accepted("cutoff", "19:59:59.999999")
+        claim(self.conn)
+        with psycopg.connect(user="tw_migrate") as db:
+            db.execute("UPDATE tw.upload SET lease_until=now() WHERE upload_id=%s", (job,))
+        self.assertEqual(execute(self.conn, claim(self.conn)), "rejected")
+        self.assertEqual(self.result(job)["reason"], "window not ended")
+        with self.conn.transaction():
+            scope(self.conn, FIRST)
+            self.assertIsNone(self.conn.execute("SELECT FROM tw.delivery WHERE source='cutoff'").fetchone())
+            self.assertIsNone(self.conn.execute("SELECT FROM tw.latest_metric WHERE source='cutoff'").fetchone())
+
+        retry = self.accepted("cutoff", "20:00:00")
+        self.assertEqual(execute(self.conn, claim(self.conn)), "succeeded")
+        self.assertFalse(self.result(retry)["late"])
+
+    def test_supplement_uses_first_receipt_of_each_part(self):
+        first = self.accepted("timely", "20:01:00", partial=True)
+        self.assertEqual(execute(self.conn, claim(self.conn)), "waiting")
+        self.assertFalse(self.result(first)["late"])
+        last = self.accepted("timely", "20:15:00")
+        self.assertEqual(execute(self.conn, claim(self.conn)), "succeeded")
+        self.assertFalse(self.result(last)["late"])
+        late = self.accepted("delayed", "20:15:00.000001")
+        self.assertEqual(execute(self.conn, claim(self.conn)), "succeeded")
+        self.assertTrue(self.result(late)["late"])
+
     def test_supplement(self):
         self.enqueue("uploaded", day="01")
         self.assertEqual(execute(self.conn, claim(self.conn)), "succeeded")
