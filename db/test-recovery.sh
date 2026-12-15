@@ -28,13 +28,19 @@ check_data() {
 trap 'COMPOSE_PROJECT_NAME=$source_project compose down; COMPOSE_PROJECT_NAME=$target compose down' EXIT
 compose up -d --wait db
 compose build worker
-compose run --rm -T --no-deps --entrypoint sh migrate -ec '
-    mkdir -p /tmp/old/migrations
-    cp /db/migrate.sh /tmp/old/
-    cp /db/migrations/00*.sql /db/migrations/01*.sql /db/migrations/02[01]_*.sql /tmp/old/migrations/
-    PGPASSWORD=$(cat /run/secrets/db_migrate)
-    export PGPASSWORD
-    sh /tmp/old/migrate.sh'
+migrate_through() {
+    compose run --rm -T --no-deps --entrypoint sh migrate -ec '
+        mkdir -p /tmp/old/migrations
+        cp /db/migrate.sh /tmp/old/
+        for file in /db/migrations/*.sql; do
+            cp "$file" /tmp/old/migrations/
+            case "$file" in */"$1"_*.sql) break ;; esac
+        done
+        PGPASSWORD=$(cat /run/secrets/db_migrate)
+        export PGPASSWORD
+        sh /tmp/old/migrate.sh' sh "$1"
+}
+migrate_through 021
 sh demo/install.sh
 test "$(sql 'select max(version) from tw.migration')" = 21
 sql "insert into tw.handling(tenant_id,alert_id,version,evidence,actor_id,request_id,operation,status,owner_id,note)
@@ -57,24 +63,39 @@ claim_digest() {
     sql "select md5(pg_get_functiondef('tw.claim_recompute()'::regprocedure) ||
                     pg_get_functiondef('tw.claim_upload()'::regprocedure))"
 }
+expect_rollback() {
+    if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
+            cp -r /db /tmp/fault
+            echo "SELECT 1/0;" >> "/tmp/fault/migrations/$1"
+            PGPASSWORD=$(cat /run/secrets/db_migrate)
+            export PGPASSWORD
+            sh /tmp/fault/migrate.sh' sh "$1"; then
+        echo 'Injected failure did not stop migration' >&2
+        exit 1
+    fi
+}
 claim_before=$(claim_digest)
-if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
-    cp -r /db /tmp/fault
-    echo "SELECT 1/0;" >> /tmp/fault/migrations/034_queue_readers.sql
-    PGPASSWORD=$(cat /run/secrets/db_migrate)
-    export PGPASSWORD
-    sh /tmp/fault/migrate.sh'; then
-    echo 'Injected failure did not stop migration' >&2
-    exit 1
-fi
+expect_rollback 034_queue_readers.sql
 test "$(claim_digest)" = "$claim_before"
 test "$(sql "select to_regclass('tw.window_selection') is null and to_regclass('tw.window_choice') is null")" = t
 test "$(sql "select to_regprocedure('tw.day_conflicts(uuid[],date,date)') is null")" = t
 test "$(sql "select max(version),to_regclass('tw.continuous_inventory') is null,to_regclass('tw.pending_deliveries') is null,to_regclass('tw.primary_source') is null,to_regclass('tw.daily_target') is null,to_regclass('tw.notice_read') is null from tw.migration")" = '21|t|t|t|t|t'
 test "$before" = "$(check_data)"
 test "$(sql "select count(*) from information_schema.columns where table_schema='tw' and table_name='handling' and column_name='deadline'")" = 0
-compose run --rm -T --no-deps migrate
+# Exercise replacement of an already installed day_conflicts, including a failed upgrade.
+migrate_through 034
+test "$(sql 'select max(version) from tw.migration')" = 34
 test "$(claim_digest)" != "$claim_before"
+conflict_digest() {
+    sql "select md5(pg_get_functiondef('tw.day_conflicts(uuid[],date,date)'::regprocedure))"
+}
+conflict_before=$(conflict_digest)
+expect_rollback 035_day_conflicts.sql
+test "$(sql 'select max(version) from tw.migration')" = 34
+test "$(conflict_digest)" = "$conflict_before"
+test "$before" = "$(check_data)"
+compose run --rm -T --no-deps migrate
+test "$(conflict_digest)" != "$conflict_before"
 test "$(sql 'select max(version) from tw.migration')" = "$(ls db/migrations/*.sql | wc -l | tr -d ' ')"
 test "$before" = "$(check_data)"
 test "$(sql "select count(*) from tw.handling where note='legacy' and deadline is null and deadline_action='KEEP'")" = 1
