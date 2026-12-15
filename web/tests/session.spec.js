@@ -10,9 +10,12 @@ for (const width of [1440, 1024, 768, 390, 360]) {
     await expect(page.getByRole('heading', { name: '登录' })).toBeVisible()
     await page.screenshot({ path: `test-results/login-${width}.png` })
     await page.getByLabel('账号').fill('viewer')
-    await page.getByLabel('密码').fill('wrong')
-    await page.getByRole('button', { name: '登录' }).click()
-    await expect(page.getByRole('alert')).toContainText('账号或密码')
+    // One negative login is sufficient across the shared per-address login budget.
+    if (width===1440) {
+      await page.getByLabel('密码').fill('wrong')
+      await page.getByRole('button', { name: '登录' }).click()
+      await expect(page.getByRole('alert')).toContainText('账号或密码')
+    }
     await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
     await page.getByRole('button', { name: '登录' }).click()
     await page.getByRole('button', { name: '甲企业' }).click()
@@ -144,6 +147,90 @@ test('规则管理员可安排新版本并保留当前门槛', async ({ page }) 
   await expect(page.getByText(/下降 ≥ 15.58%/)).toContainText('待生效')
   await expect(page.getByText(/下降 ≥ 20%/)).toContainText('当前')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+async function enter(page, user) {
+  await page.goto('/')
+  await page.getByLabel('账号').fill(user)
+  await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
+  await page.getByRole('button',{ name:'登录' }).click()
+  await page.getByRole('button',{ name:'甲企业' }).click()
+}
+
+async function correction(page) {
+  await enter(page,'captain')
+  await page.getByLabel('来源').fill('correction')
+  const next = page.waitForResponse(r => r.url().includes('overview?') && r.url().includes('source=correction'))
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  return (await (await next).json()).rows[0].alert
+}
+
+test('总部指派、店长并发核实和手机记录措施', async ({page,browser}) => {
+  await enter(page,'dispatcher')
+  await page.getByRole('button',{name:/净销售下降 · 有效/}).click()
+  await page.getByRole('button',{name:'分派负责人'}).click()
+  await page.getByRole('combobox',{name:'负责人',exact:true}).selectOption({label:'captain'})
+  await page.getByRole('button',{name:'提交分派负责人'}).click()
+  await expect(page.getByText('负责人 captain',{exact:true})).toBeVisible()
+  const mobile = await browser.newContext({viewport:{width:390,height:844}})
+  const phone = await mobile.newPage()
+  await enter(phone,'captain')
+  const stale = await mobile.newPage()
+  await stale.goto('/')
+  await stale.getByRole('button',{ name:'甲企业' }).click()
+  for (const tab of [phone,stale]) {
+    await tab.getByRole('button',{name:/净销售下降 · 有效/}).click()
+    await tab.getByRole('button',{name:'确认异常'}).click()
+  }
+  await phone.getByRole('button',{name:'提交确认异常'}).click()
+  await expect(phone.getByText('人工进度 · 已确认')).toBeVisible()
+  await stale.getByRole('button',{name:'提交确认异常'}).click()
+  await expect(stale.getByRole('alert')).toContainText('当前人工版本 #2')
+  await stale.close()
+  await phone.getByRole('button',{name:'记录措施'}).click()
+  await phone.getByLabel('处理措施').fill('晚高峰前核对招牌饭备货')
+  await phone.getByLabel('生效时间（北京时间）').fill('2026-12-08T21:00')
+  const dialog = phone.getByRole('dialog')
+  expect(await dialog.evaluate(el => el.scrollWidth<=el.clientWidth)).toBeTruthy()
+  await expect(phone.getByRole('button',{name:'提交记录措施'})).toBeInViewport({ratio:1})
+  await phone.screenshot({path:'test-results/action-390.png'})
+  await phone.getByRole('button',{name:'提交记录措施'}).click()
+  await expect(phone.getByText('人工进度 · 已处理')).toBeVisible()
+  await mobile.close()
+  await page.reload()
+  await page.getByRole('button',{ name:'甲企业' }).click()
+  await page.getByRole('button',{name:/净销售下降 · 有效 · 已处理/}).click()
+  await expect(page.getByText('晚高峰前核对招牌饭备货')).toBeVisible()
+  await expect(page.getByText('#2 确认异常 · captain')).toBeVisible()
+})
+
+test('更正前店长确认单独样例', async ({page}) => {
+  const alert = await correction(page)
+  expect(alert.revision).toBe(1)
+  await page.getByRole('button',{name:/净销售下降 · 有效/}).click()
+  await page.getByRole('button',{name:'确认异常'}).click()
+  await page.getByLabel('核实备注（选填）').fill('待核对源端日结')
+  await page.getByRole('button',{name:'提交确认异常'}).click()
+  await expect(page.getByText('人工进度 · 已确认')).toBeVisible()
+})
+
+test('补齐后源端更正撤销告警且保留店长记录', async ({page}) => {
+  const alert = await correction(page)
+  await page.getByRole('button',{name:/净销售下降 · 已撤销 · 已确认/}).click()
+  await expect(page.getByText('待核对源端日结')).toBeVisible()
+  await expect(page.getByText('证据 #1 · 有效')).toBeVisible()
+  await expect(page.getByText('证据 #2 · 已撤销')).toBeVisible()
+  await expect(page.getByRole('button',{name:'记录措施'})).toHaveCount(0)
+  const status = await page.evaluate(async id => {
+    const {token} = await (await fetch('/api/csrf')).json()
+    const {accountId} = await (await fetch('/api/session')).json()
+    const body = {request:crypto.randomUUID(),evidence:1,version:1,operation:'RESOLVE',
+      owner:accountId,note:'过期措施',effectiveAt:'2026-12-08T21:00:00+08:00'}
+    return (await fetch('/api/companies/a0000000-0000-0000-0000-000000000001/declines/'+id+'/handling',{
+      method:'POST',headers:{'X-CSRF-TOKEN':token,'Content-Type':'application/json'},body:JSON.stringify(body)
+    })).status
+  },alert.id)
+  expect(status).toBe(409)
 })
 
 test('真实补传期间旧总览导出保持原版本', async ({ page, browser }, info) => {

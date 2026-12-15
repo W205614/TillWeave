@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
+import Handling from './Handling.vue'
 import { request, RequestError } from './api'
 import { conclusions, money, stamp, type Alert, type Report, type Row } from './report'
 
@@ -10,7 +11,7 @@ interface Evidence {
   latestRevision:number; latestConclusion:string
 }
 const { company, row, report, alert } = defineProps<{company:string; row:Row; report:Report; alert:Alert}>()
-const emit = defineEmits<{ close:[]; expired:[]; refresh:[] }>()
+const emit = defineEmits<{ close:[]; expired:[]; refresh:[]; updated:[status:string] }>()
 const dialog = ref<HTMLDialogElement>()
 const controller = new AbortController()
 const history = ref<Evidence[]>([])
@@ -67,6 +68,9 @@ onUnmounted(() => controller.abort())
           <div>本期 {{ e.current }}</div><div>上周 {{ e.baseline }}</div>
         </details>
       </article>
+      <Handling v-if="history.length" :alert="alert" :company="company" :store="row.store.name"
+                :day="report.day" :start="report.start" @expired="emit('expired')"
+                @refresh="emit('refresh')" @updated="emit('updated',$event)"/>
       <p v-if="error" role="alert">{{ error }}</p>
       <button v-if="error || (history.at(-1)?.revision ?? 1)>1" class="switch" :disabled="busy" @click="load">
         {{ error ? '重试' : '较早证据' }}

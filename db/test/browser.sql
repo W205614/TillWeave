@@ -14,6 +14,15 @@ INSERT INTO tw.member(tenant_id,account_id,role,can_configure_rules)
 SELECT tenant_id,account_id,'DATA',true FROM tw.tenant CROSS JOIN tw.account
 WHERE name='甲企业' AND login='planner';
 
+INSERT INTO tw.account(login,password_hash)
+SELECT name,public.crypt(:'test_password',public.gen_salt('bf',10)) FROM unnest(ARRAY['captain','dispatcher']) AS name;
+INSERT INTO tw.member(tenant_id,account_id,role,can_assign)
+SELECT tenant_id,account_id,CASE WHEN login='captain' THEN 'MANAGER' ELSE 'HQ' END,login='dispatcher'
+FROM tw.tenant CROSS JOIN tw.account WHERE name='甲企业' AND login IN ('captain','dispatcher');
+INSERT INTO tw.store_grant
+SELECT tenant_id,account_id,store_id FROM tw.store JOIN tw.member USING(tenant_id) JOIN tw.account USING(account_id)
+WHERE code='A' AND login IN ('captain','dispatcher');
+
 UPDATE tw.store SET name='=1+2' WHERE code='C';
 INSERT INTO tw.account(login,password_hash) VALUES ('exporter',public.crypt(:'test_password',public.gen_salt('bf',10)));
 INSERT INTO tw.member(tenant_id,account_id,role,can_export)

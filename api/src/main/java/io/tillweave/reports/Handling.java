@@ -45,7 +45,7 @@ class Handling {
     record Entry(int version, int evidence, UUID actor, UUID owner, String operation, String status,
                  String note, Instant effectiveAt, Instant recorded) {}
     record Timeline(UUID actor, boolean canAssign, boolean canHandle, List<Handler> handlers,
-                    List<Entry> entries) {}
+                    List<Handler> participants, List<Entry> entries) {}
     record Snapshot(int revision, String conclusion, Instant start) {}
 
     private UUID store(Member actor, UUID alert) {
@@ -87,7 +87,8 @@ class Handling {
                     effective==null ? null : effective.toInstant(),rs.getTimestamp(9).toInstant());
             }).list();
         return new Timeline(actor.id(),actor.canAssign(),canHandle(actor),
-            actor.canAssign() ? handlers(store) : List.of(),entries);
+            actor.canAssign() ? handlers(store) : List.of(),
+            db.sql("select * from tw.participants(?)").param(alert).query(Handler.class).list(),entries);
     }
 
     private static ResponseStatusException conflict() {

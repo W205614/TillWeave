@@ -43,7 +43,7 @@ class Overview {
 
     record Period(UUID version, Instant published, List<String> exclusions, int received,
                   int expected, Amounts amounts, List<String> cumulative) {}
-    record Alert(UUID id, int revision, String conclusion) {}
+    record Alert(UUID id, int revision, String conclusion, String status) {}
     record Row(Store store, Period current, Period baseline, String difference, Alert alert) {}
     record Report(UUID trace, Instant refreshed, int definition, String currency, String zone,
                   LocalDate day, LocalDate baselineDay, String source, LocalTime start, LocalTime end,
@@ -146,9 +146,13 @@ class Overview {
         if (!ids.isEmpty()) {
             db.sql("""
                 select store_id, starts_at=:start, version_id,published_at,stale,
-                       result - '{pending,products,deliveries}'::text[], d.alert_id,d.revision,d.conclusion
+                       result - '{pending,products,deliveries}'::text[], d.alert_id,d.revision,d.conclusion,
+                       coalesce(h.status,'OPEN')
                 from tw.latest_metric m
                 left join tw.latest_decline d using(tenant_id,store_id,source,starts_at,ends_at)
+                left join lateral (
+                    select status from tw.handling where alert_id=d.alert_id order by version desc limit 1
+                ) h on true
                 where store_id in (:ids) and source=:source and definition=:definition
                   and ((starts_at=:start and ends_at=:end) or (starts_at=:prior and ends_at=:priorEnd))
                 """).param("ids",ids).param("source",source).param("definition",DEFINITION)
@@ -160,7 +164,7 @@ class Overview {
                     var map = rs.getBoolean(2) ? current : baseline;
                     if (rs.getBoolean(2) && rs.getObject(7) != null) {
                         alerts.put(rs.getObject(1,UUID.class),new Alert(rs.getObject(7,UUID.class),
-                            rs.getInt(8),rs.getString(9)));
+                            rs.getInt(8),rs.getString(9),rs.getString(10)));
                     }
                     map.put(rs.getObject(1,UUID.class),period(rs.getObject(3,UUID.class),
                         rs.getTimestamp(4).toInstant(),rs.getBoolean(5),rs.getString(6)));

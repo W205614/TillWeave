@@ -17,7 +17,10 @@ export interface Period {
   amounts: Amounts | null
 }
 
-export interface Alert { id:string; revision:number; conclusion:string }
+export interface Alert { id:string; revision:number; conclusion:string; status:string }
+export const progress:Record<string,string> = {
+  OPEN:'待核实', CONFIRMED:'已确认', DISMISSED:'误报', RESOLVED:'已处理'
+}
 export const conclusions: Record<string,string> = {
   active:'有效', pending:'待补数据', withdrawn:'已撤销'
 }
