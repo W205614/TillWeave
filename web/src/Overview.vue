@@ -13,6 +13,7 @@ import InquiryCard from './InquiryCard.vue'
 import Investigation from './Investigation.vue'
 import MetricGuide from './MetricGuide.vue'
 import Trend from './Trend.vue'
+import DailyReport from './DailyReport.vue'
 import WindowPicker from './WindowPicker.vue'
 
 const { scope } = defineProps<{ scope: Scope }>()
@@ -28,6 +29,7 @@ const error = ref('')
 const day = ref('')
 const source = ref('')
 const picker = ref(false)
+const daily = ref(false)
 const notice = ref('')
 const store = ref('')
 const start = ref('')
@@ -83,7 +85,7 @@ function useWindow(item: Published) {
 }
 
 function choose(item: Published, location: string) {
-  picker.value = false
+  picker.value = daily.value = false
   store.value = location
   useWindow(item)
   refresh()
@@ -157,7 +159,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="overview">
+  <DailyReport v-if="daily" :scope="scope" :store="store" @back="daily=false; refresh()"
+    @expired="emit('expired')" @choose="choose"/>
+  <div v-else class="overview">
     <header>
       <h2>经营总览</h2>
       <button class="switch export" v-if="report?.canExport" @click="download" :disabled="exporting">导出 CSV</button>
@@ -166,6 +170,7 @@ onUnmounted(() => {
     <DailyTargets v-if="scope.canPublishTargets" :scope="scope" @expired="emit('expired')"/>
     <TaskBoard ref="board" :scope="scope" @expired="emit('expired')" @updated="updateStatus"/>
     <div class="shortcuts">
+      <button class="switch" :disabled="loading" @click="daily=true">门店日报</button>
       <button class="switch" :disabled="loading" @click="picker=true">选择已发布时段</button>
       <button class="switch" :disabled="loading" @click="refresh('today')">查看今天</button>
       <button class="switch" :disabled="loading" @click="refresh('latest')">最近时段</button>
