@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
-@RequestMapping("/api/companies/{company}/declines/{alert}/handling")
+@RequestMapping("/api/companies/{company}/declines/{alert}")
 class Handling {
     private final TenantAccess access;
     private final JdbcClient db;
@@ -69,7 +69,7 @@ class Handling {
         return actor.role().equals("MANAGER") || actor.canHandle();
     }
 
-    @GetMapping
+    @GetMapping("/handling")
     @Transactional
     Timeline read(@PathVariable UUID company, @PathVariable UUID alert, Principal user,
                   HttpSession session, @RequestParam(required=false) Integer before) {
@@ -89,6 +89,74 @@ class Handling {
         return new Timeline(actor.id(),actor.canAssign(),canHandle(actor),
             actor.canAssign() ? handlers(store) : List.of(),
             db.sql("select * from tw.participants(?)").param(alert).query(Handler.class).list(),entries);
+    }
+
+    record Observation(Instant start, String state, UUID version, String net, String change) {}
+    record Review(int version, int evidence, int definition, Instant effectiveAt, String originalNet,
+                  String updatedNet, Observation nextDay, Observation nextWeek, Observation firstComplete) {}
+
+    @GetMapping("/review")
+    @Transactional
+    Review review(@PathVariable UUID company, @PathVariable UUID alert, Principal user, HttpSession session,
+                  @RequestParam int version, @RequestParam int revision) {
+        store(access.current(session,user,company),alert);
+        // Read the action, its frozen evidence and all subsequent observations at one snapshot.
+        return db.sql("""
+            with basis as (
+                select d.store_id,d.source,d.starts_at,d.ends_at,d.revision,d.conclusion,
+                       h.version,h.evidence,h.effective_at,m.definition,m.result->>'net_fen' original,
+                       case when d.conclusion<>'pending' then c.result->>'net_fen' end updated
+                from tw.latest_decline d
+                join lateral (select * from tw.handling where alert_id=d.alert_id
+                              order by version desc limit 1) h on true
+                join tw.decline_evidence e on e.tenant_id=d.tenant_id and e.alert_id=d.alert_id
+                    and e.revision=h.evidence
+                join tw.metric_version m on m.tenant_id=e.tenant_id and m.version_id=e.current_id
+                join tw.metric_version c on c.tenant_id=d.tenant_id and c.version_id=d.current_id
+                where d.alert_id=? and h.status='RESOLVED'
+            )
+            select a.version,a.evidence,a.definition,a.effective_at,a.original,a.updated,a.revision,
+                   point.kind,point.starts_at,v.version_id,v.stale,v.result->>'net_fen',
+                   v.result->'exclusions'='[]'::jsonb
+            from basis a
+            left join lateral (
+                select starts_at from tw.metric_version m join tw.input_clock i using(tenant_id,store_id,generation)
+                where m.store_id=a.store_id and m.source=a.source and m.definition=a.definition
+                  and starts_at>a.starts_at and starts_at>=a.effective_at
+                  and (starts_at at time zone 'Asia/Shanghai')::time=(a.starts_at at time zone 'Asia/Shanghai')::time
+                  and ends_at-starts_at=a.ends_at-a.starts_at and m.result->'exclusions'='[]'::jsonb
+                order by starts_at limit 1
+            ) first_available on true
+            cross join lateral (values (1,a.starts_at+interval '24 hours'),
+                                       (7,a.starts_at+interval '168 hours'),
+                                       (0,first_available.starts_at)) point(kind,starts_at)
+            left join tw.latest_metric v on v.store_id=a.store_id and v.source=a.source
+              and v.definition=a.definition and v.starts_at=point.starts_at
+              and v.ends_at=point.starts_at+(a.ends_at-a.starts_at)
+            """).param(alert).query((org.springframework.jdbc.core.ResultSetExtractor<Review>) rs -> {
+                if (!rs.next()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+                if (rs.getInt(1)!=version || rs.getInt(7)!=revision) throw conflict();
+                int evidence = rs.getInt(2);
+                int definition = rs.getInt(3);
+                var effective = rs.getTimestamp(4).toInstant();
+                var original = Declines.yuan(rs.getString(5));
+                var updated = rs.getString(6);
+                var observations = new java.util.HashMap<Integer,Observation>();
+                do {
+                    if (rs.getTimestamp(9)==null) continue;
+                    var start = rs.getTimestamp(9).toInstant();
+                    UUID id = rs.getObject(10,UUID.class);
+                    String state = start.isBefore(effective) ? "before_effective" :
+                        id==null ? "waiting" : rs.getBoolean(11) ? "stale" :
+                        !rs.getBoolean(13) ? "incomplete" : "complete";
+                    String net = state.equals("complete") ? rs.getString(12) : null;
+                    String change = net!=null && updated!=null ?
+                        Overview.yuan(new java.math.BigInteger(net).subtract(new java.math.BigInteger(updated))) : null;
+                    observations.put(rs.getInt(8),new Observation(start,state,id,Declines.yuan(net),change));
+                } while (rs.next());
+                return new Review(version,evidence,definition,effective,original,Declines.yuan(updated),
+                    observations.get(1),observations.get(7),observations.get(0));
+            });
     }
 
     private static ResponseStatusException conflict() {
@@ -112,7 +180,7 @@ class Handling {
     record Receipt(int version, String status) {}
     record Previous(int version, String status, UUID owner) {}
 
-    @PostMapping
+    @PostMapping("/handling")
     @Transactional
     Receipt apply(@PathVariable UUID company, @PathVariable UUID alert, Principal user,
                   HttpSession session, @RequestBody Command request) {

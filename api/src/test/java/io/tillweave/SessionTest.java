@@ -184,6 +184,13 @@ class SessionTest {
             assertEquals(3,entries.size());
             assertEquals("RESOLVED",entries.get(0).get("status").asString());
             assertEquals("补货",entries.get(0).get("note").asString());
+            String review = path.replace("/handling","/review?version=3&revision=1");
+            var observation = json.readTree(send(hq,review,null,null).body());
+            assertEquals("1260.00",observation.get("originalNet").asString());
+            assertEquals("waiting",observation.get("nextDay").get("state").asString());
+            assertTrue(observation.get("firstComplete").isNull());
+            assertEquals(409,send(review.replace("version=3","version=2"),null,null).statusCode());
+            assertEquals(409,send(review.replace("revision=1","revision=2"),null,null).statusCode());
             var audits = seed.executeQuery("select count(*) from tw.audit where action='DECLINE_CONFIRM'");
             assertTrue(audits.next());
             assertEquals(1,audits.getInt(1));
@@ -191,6 +198,7 @@ class SessionTest {
                 update tw.member set active=false where account_id=(select account_id from tw.account where login='captain')
                 """);
             assertEquals(403,send(path,resolve,csrf()).statusCode());
+            assertEquals(403,send(review,null,null).statusCode());
         }
     }
 

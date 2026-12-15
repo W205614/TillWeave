@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { request, RequestError } from './api'
+import Review from './Review.vue'
 import { progress, stamp, type Alert } from './report'
 
 interface Entry {
@@ -132,6 +133,9 @@ onUnmounted(() => abort.abort())
           </template>
         </div>
       </template>
+      <Review v-if="latest && state==='RESOLVED' && !operation && !conflict" :key="latest.version"
+              :company="company" :alert="alert.id" :version="latest.version" :revision="alert.revision"
+              @expired="emit('expired')" @refresh="emit('refresh')"/>
       <div v-for="entry in data.entries" :key="entry.version" class="event">
         <strong>#{{ entry.version }} {{ actions[entry.operation] }} · {{ name(entry.actor) }}</strong>
         <div>{{ entry.note }}</div>
