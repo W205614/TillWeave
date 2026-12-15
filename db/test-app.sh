@@ -18,6 +18,7 @@ compose config -q
 compose up --build -d --wait --wait-timeout 180
 url=http://$(compose port web 8080)
 curl -fsS "$url/" | grep -q TillWeave
+curl -fsS "$url/licenses.txt" | grep -q '@vue/runtime-dom'
 curl -fsS "$url/api/csrf" >/dev/null
 test "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/session")" = 401
 compose exec -T worker python -c '
