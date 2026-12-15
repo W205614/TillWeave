@@ -71,6 +71,58 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.query(sql, (), SECOND), [("2026-12-08", "active")])
         self.assertEqual(self.query(sql, (), FIRST), [])
 
+    def test_source_assignment_and_inventory_evidence(self):
+        source = "ledger"
+        self.ingest("A", source)
+        w = dinner("A", source)
+        before = publish(self.conn, FIRST, calculate(self.conn, FIRST, [w]))[w]
+        with psycopg.connect(user="tw_migrate") as admin:
+            actor, = admin.execute("""
+                INSERT INTO tw.account(login,password_hash) VALUES ('sources','disabled') RETURNING account_id
+            """).fetchone()
+            admin.execute("INSERT INTO tw.member(tenant_id,account_id,role) VALUES (%s,%s,'ADMIN')", (FIRST,actor))
+            # Only the synthetic fixture dates the configuration to before acceptance.
+            admin.execute("""
+                INSERT INTO tw.primary_source(tenant_id,store_id,version,effective_date,source,inventory,actor_id,created_at)
+                SELECT tenant_id,store_id,1,'2026-12-01',%s,'CHANGES',%s,'2026-11-30 12:00+08'
+                FROM tw.store WHERE tenant_id=%s AND code='A'
+            """, (source,actor,FIRST))
+            admin.execute("""
+                INSERT INTO tw.primary_source(tenant_id,store_id,version,effective_date,source,inventory,actor_id,created_at)
+                SELECT tenant_id,store_id,1,'2026-12-01',%s,
+                    CASE code WHEN 'C' THEN 'SNAPSHOT' ELSE 'CHANGES' END,%s,
+                    CASE code WHEN 'C' THEN '2026-11-30 12:00+08' ELSE '2026-12-09 12:00+08' END::timestamptz
+                FROM tw.store WHERE tenant_id=%s AND code IN ('B','C')
+            """, (source,actor,FIRST))
+        version = publish(self.conn, FIRST, calculate(self.conn, FIRST, [w]))[w]
+        status = """
+            SELECT primary_version,tw.has_change_series(version_id,'RICE'),tw.has_change_series(version_id,'OTHER')
+            FROM tw.metric_version WHERE version_id=%s
+        """
+        self.assertEqual(self.query(status, (before,)), [(None,False,False)])
+        self.assertEqual(self.query(status, (version,)), [(1,True,False)])
+        self.assertEqual(self.query(status, (version,), SECOND), [])
+        # Identical rows from a retroactive assignment or a snapshot source stay point observations.
+        for shop in ("B","C"):
+            raw, files = load(self.root / "first/A-2026-12-08")
+            manifest = dict(json.loads(raw), store=shop, source=source)
+            incoming = receive(self.conn,FIRST,{shop},json.dumps(manifest).encode(),files)
+            post(self.conn,FIRST,{shop},incoming.delivery_id)
+            slot = dinner(shop,source)
+            snapshot = publish(self.conn,FIRST,calculate(self.conn,FIRST,[slot]))[slot]
+            self.assertEqual(self.query(status,(snapshot,)), [(1,False,False)])
+        # A new overlapping batch introduces inventory not attested by this exact window.
+        raw, files = load(self.root / "first/A-2026-12-08")
+        extra = dict(json.loads(raw), source=source, batch="other-range",
+                     start="2026-12-08T17:00:00+08:00")
+        extra["files"] = [f for f in extra["files"] if f["file"].startswith("inventory-")]
+        part = files["inventory-1.csv"].replace(b"18:00:00",b"18:05:00")
+        receipt = receive(self.conn,FIRST,{"A"},json.dumps(extra).encode(),{"inventory-1.csv":part})
+        post(self.conn,FIRST,{"A"},receipt.delivery_id)
+        changed = publish(self.conn, FIRST, calculate(self.conn, FIRST, [w]))[w]
+        self.assertEqual(self.query(status, (changed,)), [(1,False,False)])
+        self.assertEqual(self.query(status, (version,)), [(1,True,False)])
+
     def test_decline_boundaries(self):
         base = {"orders": 30, "net_fen": 100000, "exclusions": []}
         current = {"net_fen": 80000, "exclusions": []}
