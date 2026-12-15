@@ -1,5 +1,7 @@
 import type { Store } from './api'
 
+export const datasets = { payment:'支付', refund:'退款', line:'商品行', inventory:'库存' }
+
 export interface Amounts {
   paid: string
   refund: string
@@ -12,8 +14,7 @@ export interface Period {
   version: string
   published: string
   exclusions: string[]
-  received: number
-  expected: number
+  coverage: string
   amounts: Amounts | null
 }
 
@@ -101,8 +102,7 @@ export function status(period: Period | null) {
   if (!period) return '未发布'
   if (!period.exclusions.length) return '完整'
   return period.exclusions.map(key =>
-    key === 'incomplete' && period.received < period.expected
-      ? `订单仅到 ${period.received}/${period.expected}` : reasons[key]
+    key === 'incomplete' ? period.coverage : reasons[key]
   ).join('、')
 }
 

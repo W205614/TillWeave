@@ -296,6 +296,28 @@ test('审计员按事件编号查证且不读取业务备注', async ({page}) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
+async function verifyReceipts(ops,page) {
+  const original = ops.locator('article').nth(1)
+  const base = '/api/companies/a0000000-0000-0000-0000-000000000001/uploads'
+  const store = await ops.getByLabel('导入门店').inputValue()
+  const {jobs} = await ops.evaluate(async url=>(await fetch(url)).json(),base+'?store='+store)
+  expect(JSON.stringify(jobs)).not.toContain('checkedFen')
+  const link = base+'/'+jobs[1].id+'/receipts?store='+store
+  expect(await page.evaluate(async link=>(await fetch(link)).status,link)).toBe(403)
+  await original.getByText('数据集回执与补传进度').click()
+  const receipts = original.locator('.receipt')
+  await expect(receipts).toHaveCount(2)
+  await expect(receipts.first()).toContainText('最新状态 · 已入账')
+  await expect(receipts.first()).toContainText('已确认零笔')
+  await expect(receipts.first()).not.toContainText('核对额')
+  await expect(receipts.last()).toContainText('原回执 · 未入账')
+  await expect(receipts.last()).toContainText('交付截止')
+  await expect(receipts.last()).toContainText('缺少 payment-2.csv')
+  await expect(receipts.last()).toContainText('核对额 ¥900（未入账）')
+  await expect(ops.locator('article').nth(2)).toContainText('支付校验失败，本次未入账')
+  await expect(ops.locator('article').nth(2)).toContainText('payment-1.csv')
+}
+
 async function lateWindows(page, submit, last) {
   for (const [batch,day,from,to,amount] of [
     ['prior','02','23:49:30','03T00:00:00',500],
@@ -310,12 +332,25 @@ async function lateWindows(page, submit, last) {
       {file:'refund-1.csv',rows:0,amount_fen:0}
     ]}
     const csv = (name,content) => ({ name,mimeType:'text/csv',buffer:Buffer.from(content) })
-    await submit([
+    const files = [
       {name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(manifest))},
       csv('payment-1.csv',`order_id,payment_id,paid_at,amount_fen\n${batch},${batch},${start},${amount}`),
       csv('line-1.csv',`order_id,line_id,sku,quantity,amount_fen\n${batch},1,RICE,1,${amount}`),
       csv('refund-1.csv','order_id,refund_id,refunded_at,amount_fen')
-    ])
+    ]
+    if (batch==='early') {
+      await submit(files.slice(0,-1))
+      await expect(last).toContainText('缺少 refund-1.csv',{timeout:12000})
+      const gap = await page.evaluate(async () => {
+        const base = '/api/companies/a0000000-0000-0000-0000-000000000001/overview'
+        const report = await (await fetch(base+'?source=night&day=2026-12-09&start=23:40&end=23:49:30')).json()
+        return report.rows.find(row=>row.store.code==='B').current
+      })
+      expect(gap.amounts).toBeNull()
+      expect(gap.coverage).toContain('退款仅到 0/1')
+      expect(gap.coverage).toContain('库存未接入')
+      await submit([files[0],files.at(-1)])
+    } else await submit(files)
     await expect(last).toContainText(batch+' · 修订',{timeout:12000})
     await expect(last).toContainText('发布完成')
   }
@@ -328,6 +363,9 @@ async function lateWindows(page, submit, last) {
   await form.getByLabel('结束').fill('23:49:30')
   await form.getByRole('button',{name:'查询'}).click()
   await expect(page.locator('.entry [data-label="本期"]')).toHaveText('¥3')
+  await page.locator('.entry summary').click()
+  await expect(page.locator('.entry details')).toContainText('退款已确认零笔')
+  await expect(page.locator('.entry details')).toContainText('库存未接入')
   // Leave the day blank to resolve the most recent matching window across midnight.
   await form.getByLabel('营业日').fill('')
   await form.getByLabel('开始').fill('23:49:30')
@@ -479,6 +517,7 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await submit([manifest,join(root,'line-2.csv'),join(root,'payment-2.csv')])
   await expect(ops.getByRole('status')).toContainText('内容重复')
   await expect(ops.locator('article')).toHaveCount(4)
+  await verifyReceipts(ops,page)
   expect(await ops.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await ops.screenshot({path:'test-results/uploads-390.png',fullPage:true})
   const stale = await page.evaluate(async id =>

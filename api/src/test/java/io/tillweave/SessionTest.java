@@ -278,10 +278,19 @@ class SessionTest {
             var duplicate = json.readTree(upload(path,"manifest.json").body());
             assertTrue(duplicate.get("duplicate").asBoolean());
             assertEquals(json.readTree(accepted.body()).get("id"),duplicate.get("id"));
+            String receipt = base+"/"+duplicate.get("id").asString()+"/receipts?store=";
+            assertEquals(404,send(receipt+store,null,null).statusCode());
+            seed.executeUpdate("""
+                update tw.upload set state='waiting',
+                    result='{"delivery":"old","missing":["payment-2.csv"]}' where store_id='%s'
+                """.formatted(store));
+            assertEquals(200,send(receipt+store,null,null).statusCode());
+            assertEquals(404,send(receipt+UUID.randomUUID(),null,null).statusCode());
             assertEquals(1,json.readTree(send(list,null,null).body()).get("jobs").size());
             seed.executeUpdate("update tw.member set can_import=false where role='DATA'");
             assertEquals(403,upload(path,"manifest.json").statusCode());
             assertEquals(403,send(list,null,null).statusCode());
+            assertEquals(403,send(receipt+store,null,null).statusCode());
         }
     }
 
@@ -657,6 +666,10 @@ class SessionTest {
             assertEquals("1960.00",data.get("baseline").get("net").asString());
             assertEquals(2,data.get("rows").size());
             assertEquals(1,data.get("rows").get(1).get("current").get("received").asInt());
+            var datasets = data.get("rows").get(1).get("current").get("coverage").asString();
+            assertTrue(datasets.contains("退款齐片待入账"), datasets);
+            assertTrue(datasets.contains("商品行仅到 1/2"), datasets);
+            assertFalse(data.toString().contains("checkedFen"));
             String inquiries = "companies/"+first+"/inquiries";
             String open = """
                 {"trace":"%s","store":"%s"}

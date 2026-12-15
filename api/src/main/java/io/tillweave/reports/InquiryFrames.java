@@ -13,9 +13,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 @SessionScope
 class InquiryFrames {
-    record Period(UUID version, java.time.Instant published, List<String> exclusions, int received, int expected, Overview.Amounts amounts) {
+    record Period(UUID version, java.time.Instant published, List<String> exclusions, int received, int expected, String coverage, Overview.Amounts amounts) {
         static Period of(Overview.Period p) {
-            return p==null ? null : new Period(p.version(),p.published(),p.exclusions(),p.received(),p.expected(),p.amounts());
+            return p==null ? null : new Period(p.version(),p.published(),p.exclusions(),p.received(),p.expected(),p.coverage(),p.amounts());
         }
         boolean comparable() { return exclusions.isEmpty(); }
     }
