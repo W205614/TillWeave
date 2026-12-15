@@ -80,7 +80,7 @@ Worker 在同一个租户快照中按来源和门店计算完整交付窗口。�
 | --- | --- |
 | `GET /api/csrf` | 返回 JSON 字段 `token`。所有 POST 均需在 `X-CSRF-TOKEN` 中提交当前值，失配返回 403 |
 | `POST /api/login` | 表单字段 `username`、`password`。成功 204 并更新会话，需重新获取 CSRF 令牌。认证失败 401，超出限额 429 |
-| `GET /api/session` | 登录后返回 JSON 字段 `login`，未登录或账户停用返回 401 |
+| `GET /api/session` | 登录后返回 JSON 字段 `login` 与 `accountId`，未登录或账户停用返回 401 |
 | `POST /api/logout` | 注销会话，返回 204 |
 
 ## 平台管理
@@ -100,6 +100,14 @@ Worker 在同一个租户快照中按来源和门店计算完整交付窗口。�
 ## 配置组织
 
 企业管理员选中企业后，在 `/api/companies/{company}/organization` 下向 `/regions` 或 `/regions/{region}/stores` 发送 POST 请求。提交 JSON 字段 `code` 与 `name`，编码遵循批次标识规则，名称最多 100 个字符。成功时返回 201 和 `regionId` 或 `storeId`。重复编码返回 409，区域不可用返回 404。组织创建和审计原子提交，不自动授予经营数据访问权。
+
+## 分配成员权限
+
+企业管理员使用 `POST /api/companies/{company}/members`。新账户发送 `login`、`password` 和 `assignment`，已有账户只发送该用户提供的 `existingAccount`（账户 UUID）和 `assignment`。成功返回 201 和 `accountId`。冲突返回 409，不能关联平台账户。
+
+`assignment` 包含 `role`、区域 UUID 数组 `regions` 和门店 UUID 数组 `stores`。店长 `MANAGER` 只分配门店，区域经理 `REGION` 只分配区域，两者都必须有范围。总部运营 `HQ`、分析师 `ANALYST`、数据管理员 `DATA` 与审计员 `AUDITOR` 可按需分配范围。授予范围不代表授予全部功能。
+
+在成员路径后追加 `/{accountId}/access`，以 POST 直接提交新的分配对象，可替换授权或恢复成员。追加 `/{accountId}/revoke` 并 POST 可撤回本企业全部授权。任一目标不可见或停用时分配整笔回滚，返回 404。企业管理员不能通过此接口指定或修改管理员。
 
 ## 启动开发数据库
 
