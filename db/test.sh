@@ -5,7 +5,7 @@ export MSYS_NO_PATHCONV=1
 source_dir=$(pwd -W 2>/dev/null || pwd)
 if [ "${1:-}" = worker ]; then
     image=$(docker build -q -f ../worker/Dockerfile.test ../worker)
-elif [ "${1:-}" = api ] || [ "${1:-}" = web ]; then
+elif [ "${1:-}" = api ] || [ "${1:-}" = web ] || [ "${1:-}" = agent ]; then
     # Keep Maven diagnostics visible when BuildKit fails before test startup.
     mkdir -p ../api/target/maven-dependencies
     iidfile=../api/target/test-image-id-$1
@@ -14,6 +14,13 @@ elif [ "${1:-}" = api ] || [ "${1:-}" = web ]; then
     image=$(cat "$iidfile")
 fi
 mode=${1:-}
+requested=$mode
+if [ "$mode" = agent ]; then
+    test "${TW_AGENT_ACCEPTANCE:-}" = synthetic
+    test -n "${TW_AGENT_URL:-}"
+    test -n "${TW_AGENT_TOKEN:-}"
+    mode=web
+fi
 if [ "$mode" = web ] || [ "$mode" = api ]; then
     worker=$(docker build -q -f ../worker/Dockerfile.test ../worker)
 fi
@@ -66,10 +73,26 @@ if [ "$mode" = web ]; then
     TW_BROWSER_PASS=$(openssl rand -hex 24)
     export TW_BROWSER_PASS
     docker exec -e TW_BROWSER_PASS "$db" psql -X -U postgres -f /db/test/browser.sql
-    api=$(docker run --rm -d --network "container:$db" \
+    if [ "$requested" = agent ]; then
+        set -- -e TW_AGENT_TOKEN -e TW_AGENT_URL
+        mode=agent
+    else
+        set --
+    fi
+    api=$(docker run --rm -d --network "container:$db" "$@" \
         -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
         --entrypoint java "$image" -jar target/api-0.1.0-SNAPSHOT.jar)
     trap 'docker stop -t 5 "$api" "$db" >/dev/null' EXIT
+    if [ "$mode" = agent ]; then
+        TW_API_ORIGIN="http://$(docker port "$db" 8080/tcp)"
+        export TW_API_ORIGIN
+        unset TW_AGENT_TOKEN TW_AGENT_URL
+        python -u ../agent/acceptance.py partial
+        publish_demo complete
+        python -u ../agent/acceptance.py complete
+        TW_TEST_DB=$db python -u ../agent/transitions.py
+        exit 0
+    fi
     consumer=$(docker run --rm -d --network "container:$db" \
         -v "$source_dir/../worker:/app/worker:ro" \
         -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
