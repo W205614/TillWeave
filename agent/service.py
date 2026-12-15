@@ -28,7 +28,7 @@ PROMPT = """你是只读门店经营诊断助手。只能使用所给工具，�
 position=0 表示整个范围，正整数表示范围中的门店序号。单店时使用 0。
 net=净销售差额，paid=支付差额，refund=退款增加额，均为元。orders 和 ticket 为上周到本期。
 item_N 是按成交额变化绝对值排名的商品，segment_N 是首位商品各时段变化，不能重复累加。
-支付和退款都没有变化时复核覆盖，选择 unchanged。退款主导请引用退款成功日和原交易日。只选择证据编号和下一步，不得推断因果、编造数字、执行写操作。"""
+支付和退款都没有变化时复核覆盖，选择 unchanged。退款主导请引用退款成功日和原交易日。引用净销售、支付、退款、变化首位商品及支持和反驳假设的分时段证据。已有证据不要重复查询。只选择证据编号和下一步，不得推断因果、编造数字、执行写操作。"""
 PATHS = ["payments", "refunds", "mixed", "unchanged", "review"]
 CHECKS = ["stock_log", "refund_records", "orders", "observe", "none"]
 
@@ -47,8 +47,16 @@ class Exchange(Model):
 class Step(Model):
     question: str = Field(min_length=1, max_length=500)
     stores: int = Field(ge=1)
+    required: list[Tool] = Field(min_length=1, max_length=6)
     initial: dict[str, str]
     history: list[Exchange] = Field(max_length=6)
+
+
+def choice(step):
+    index = len(step.history)
+    if index < len(step.required):
+        return {"type": "function", "name": step.required[index]}
+    return "none" if index == 6 else "auto"
 
 
 def payload(step):
@@ -76,7 +84,7 @@ def payload(step):
                              "refs": {"type": "array", "items": {"type": "string", "enum": list(dict.fromkeys(keys))}}}}
     return {"model": MODEL, "instructions": PROMPT, "input": messages, "tools": tools,
             "store": False, "parallel_tool_calls": False, "max_output_tokens": 450,
-            "tool_choice": "none" if len(step.history)==6 else ("auto" if step.history else "required"),
+            "tool_choice": choice(step),
             "text": {"format": {"type": "json_schema", "name": "verdict", "strict": True, "schema": schema}}}
 
 
@@ -87,6 +95,9 @@ def parse(data, step):
     usage = data["usage"]
     result = {"model": MODEL, "inputTokens": usage["input_tokens"], "outputTokens": usage["output_tokens"],
               "cachedTokens": usage["input_tokens_details"]["cached_tokens"]}
+    required = choice(step)
+    if isinstance(required, dict) and (output["type"] != "function_call" or output["name"] != required["name"]):
+        raise ValueError("missing prerequisite")
     if output["type"] == "function_call":
         args = json.loads(output["arguments"])
         call = Exchange(call=output["call_id"], tool=output["name"], facts={}, **args)

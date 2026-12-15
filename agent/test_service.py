@@ -9,7 +9,7 @@ import httpx
 
 from agent.service import MODEL, ENDPOINT, service
 
-STEP = {"question": "全是缺货造成的吗", "stores": 1, "initial": {"compare.0.net": "-700.00"}, "history": []}
+STEP = {"question": "全是缺货造成的吗", "stores": 1, "required": ["breakdown"], "initial": {"compare.0.net": "-700.00"}, "history": []}
 CALL = {"type": "function_call", "name": "breakdown", "arguments": '{"position":0}', "call_id": "call_1"}
 HISTORY = [{"call": "call_1", "tool": "breakdown", "position": 0, "facts": {"breakdown.0.item_1": "-480.00"}}]
 
@@ -60,7 +60,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.json()["tool"], "breakdown")
         expected = hmac.new(self.token.encode(), self.nonce.encode()+res.content, hashlib.sha256).hexdigest()
         self.assertEqual(res.headers["X-Response-Mac"], expected)
-        self.assertEqual(self.sent["tool_choice"], "required")
+        self.assertEqual(self.sent["tool_choice"], {"type": "function", "name": "breakdown"})
         self.assertEqual(len(self.sent["tools"]), 5)
         answer = await self.request(message("breakdown.0.item_1"), HISTORY)
         self.assertEqual(self.sent["input"][-1]["call_id"], "call_1")
@@ -69,7 +69,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_untrusted_output(self):
         for output, history in [(message("compare.0.net"), []), (message("unknown"), HISTORY),
-                                (CALL | {"name": "export"}, []), (CALL | {"arguments": '{"position":2}'}, []),
+                                (CALL | {"name": "transactions"}, []), (CALL | {"name": "export"}, []), (CALL | {"arguments": '{"position":2}'}, []),
                                 (CALL, HISTORY*6), (CALL, HISTORY)]:
             res = await self.request(output, history)
             self.assertEqual(res.status_code, 502)
