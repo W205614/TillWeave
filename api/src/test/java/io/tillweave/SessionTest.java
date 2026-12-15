@@ -28,6 +28,10 @@ class SessionTest {
     final String password = UUID.randomUUID().toString();
 
     HttpResponse<String> send(String path, String body, String token) throws Exception {
+        return send(client,path,body,token);
+    }
+
+    HttpResponse<String> send(HttpClient client, String path, String body, String token) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/" + path))
             .timeout(Duration.ofSeconds(10));
         if (body != null) {
@@ -41,13 +45,78 @@ class SessionTest {
     }
 
     String csrf() throws Exception {
-        var result = send("csrf", null, null);
+        return csrf(client);
+    }
+
+    String csrf(HttpClient client) throws Exception {
+        var result = send(client,"csrf", null, null);
         assertEquals(200, result.statusCode());
         return new JsonMapper().readTree(result.body()).get("token").asString();
     }
 
     String cookie() {
         return cookies.getCookieStore().getCookies().getFirst().getValue();
+    }
+
+    @Test
+    void delegateAndRevoke() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String first = "a0000000-0000-0000-0000-000000000001";
+        String second = "b0000000-0000-0000-0000-000000000002";
+        var json = new JsonMapper();
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var seed = db.prepareStatement("""
+                with added as (insert into tw.account(login,password_hash)
+                    values ('delegate',?) returning account_id)
+                insert into tw.member(tenant_id,account_id,role)
+                select tenant_id,account_id,'ADMIN' from tw.tenant cross join added
+                where name in ('甲企业','乙企业')
+                """)) {
+            seed.setString(1,encoder.encode(password));
+            seed.executeUpdate();
+            var ids = new java.util.HashMap<String,String>();
+            try (var query = db.createStatement();
+                 var rows = query.executeQuery("""
+                    select tenant_id,store_id from tw.store where code='A'
+                    """)) {
+                while (rows.next()) ids.put(rows.getString(1),rows.getString(2));
+            }
+            String select = "session/companies/";
+            String members = "companies/" + first + "/members";
+            assertEquals(204, send("login","username=delegate&password="+password,csrf()).statusCode());
+            assertEquals(200, send(select+first,"",csrf()).statusCode());
+            String grant = """
+                {"role":"MANAGER","regions":[],"stores":["%s"]}
+                """.formatted(ids.get(first));
+            String enrollment = """
+                {"login":"lead","password":"%s","assignment":%s}
+                """.formatted(password,grant);
+            assertEquals(404,send(members,enrollment.replace(ids.get(first),ids.get(second)),csrf()).statusCode());
+            var created = send(members,enrollment,csrf());
+            assertEquals(201,created.statusCode());
+            var id = json.readTree(created.body()).get("accountId").asString();
+            assertEquals(409,send(members,enrollment,csrf()).statusCode());
+            assertEquals(204,send(members+"/"+id+"/access",grant,csrf()).statusCode());
+            assertEquals(400,send(members+"/"+id+"/access",grant.replace("MANAGER","ADMIN"),csrf()).statusCode());
+            assertEquals(404,send(members+"/"+id+"/access",
+                grant.replace(ids.get(first),ids.get(second)),csrf()).statusCode());
+            assertEquals(200,send(select+second,"",csrf()).statusCode());
+            String link = """
+                {"existingAccount":"%s","assignment":%s}
+                """.formatted(id,grant.replace(ids.get(first),ids.get(second)));
+            assertEquals(201,send("companies/"+second+"/members",link,csrf()).statusCode());
+
+            var lead = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+            assertEquals(204,send(lead,"login","username=lead&password="+password,csrf(lead)).statusCode());
+            var visible = json.readTree(send(lead,select+first,"",csrf(lead)).body()).get("stores");
+            assertEquals(1,visible.size());
+            assertEquals(ids.get(first),visible.get(0).get("id").asString());
+            assertEquals(403,send(lead,members,enrollment,csrf(lead)).statusCode());
+            assertEquals(200,send(select+first,"",csrf()).statusCode());
+            assertEquals(204,send(members+"/"+id+"/revoke","",csrf()).statusCode());
+            assertEquals(403,send(lead,"companies/"+first+"/scope",null,null).statusCode());
+            assertEquals(200,send(lead,select+second,"",csrf(lead)).statusCode());
+        }
     }
 
     @Test
@@ -205,7 +274,10 @@ class SessionTest {
             assertFalse(original.equals(cookie()));
             var session = send("session", null, null);
             assertEquals(200, session.statusCode());
-            assertEquals("{\"login\":\"tester\"}", session.body());
+            var info = new JsonMapper().readTree(session.body());
+            assertEquals("tester", info.get("login").asString());
+            assertTrue(info.has("accountId"));
+            assertEquals(2,info.size());
             assertEquals(403, send("logout", "", token).statusCode());
             assertEquals(204, send("logout", "", csrf()).statusCode());
             assertEquals(401, send("session", null, null).statusCode());
