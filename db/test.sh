@@ -48,6 +48,7 @@ docker exec "$db" sh -ec '
         psql -X -U "$role" -f /db/test/isolation.sql
     done
     psql -X -U tw_api -f /db/test/catalog.sql
+    psql -X -U postgres -f /db/test/day_conflicts.sql
     psql -X -U tw_api -f /db/test/demo.sql
 '
 publish_demo() {
