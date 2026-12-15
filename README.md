@@ -70,6 +70,21 @@ Worker 在发布指标的同一事务内检查本期和受影响的下周窗口�
 
 `GET /api/companies/{company}/decline-rules` 返回 today、最早可用日期 earliest 及按生效日倒序的 rules。向同一路径 POST 带 CSRF 的表单，传最新规则 UUID previous、生效日 effectiveOn（YYYY-MM-DD）、降幅 dropBps（整数 1–10000，2000 代表 20%）和正整数 minOrders。成功 201 返回新列表，版本或日期冲突返回 409，须刷新后核对。
 
+## 人工核实和处理
+
+升级先应用迁移 018。店长可以处理本店告警，总部运营、区域经理和分析师的成员分配可分别授予 `canAssign` 和 `canHandle`，默认均关闭。原有导出权限独立。管理员和数据管理员没有隐含处理权。
+
+`GET /api/companies/{company}/declines/{alert}/handling` 返回操作者、处理和分派权限、可分派对象及最近 20 条人工记录。按末条版本号 `before` 继续向前查。仅分派人可看候选名单。向同一路径 POST 带 CSRF 的 JSON，字段如下。
+
+| 字段 | 含义 |
+| --- | --- |
+| request | 本次操作 UUID，同一人对同一告警重放同一请求返回原结果 |
+| evidence、version | 当前证据修订号和人工版本号，尚无人工记录时 version 为 0 |
+| operation、owner | 操作名和负责人账号 UUID。ASSIGN 可分派待核实或已确认告警。其他操作由本人执行，未分派时接手 |
+| note、effectiveAt | 备注至多 500 字。DISMISS 需理由，RESOLVE、CORRECT 需措施和带偏移的生效时间，精确到秒，其他操作省略时间 |
+
+待核实可 CONFIRM 或 DISMISS，已确认可 RESOLVE 或 DISMISS。已处理可 CORRECT 追加更正。提交前复核范围、有效结论与双版本。成功返回新版本和状态。非法字段 400、无权 403、对象不可见 404、冲突或旧版本 409，冲突后重新读取证据和处理历史。
+
 ## 窗口指标
 
 在经营总览点击“指标中心”，可按名称、来源、公式或维度查找指标，展开查看单位、时区、分母和适用条件。关闭说明后仍保留原查询。接口 `GET /api/companies/{company}/metrics` 使用和经营总览相同的成员权限及口径版本。
