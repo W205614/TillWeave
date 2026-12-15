@@ -18,7 +18,7 @@ type Entry = {
 type Page = { events: Entry[]; more: boolean; stale: boolean }
 
 const { row, company, report } = defineProps<{ row: Row; company: string; report: Report }>()
-const emit = defineEmits<{ close: []; expired: [] }>()
+const emit = defineEmits<{ close: []; expired: []; handle: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const result = shallowRef<Findings>()
 const active = computed(() => result.value?.products.find(p => p.sku === result.value?.selected))
@@ -107,6 +107,7 @@ onUnmounted(() => pending?.abort())
       <p v-else-if="!result" aria-live="polite">正在读取两期证据…</p>
       <template v-if="result">
         <p class="gap" v-if="result.stale || entries?.stale">已有新输入，以下为原版本证据。请返回总览刷新。</p>
+        <button v-else-if="row.alert?.conclusion==='active'" @click="emit('handle')">查看并处理本次告警</button>
         <div class="impact">
           <div>净销售变化<strong>{{ money(row.difference) }}</strong></div>
           <div>支付变化<strong>{{ money(result.paidChange) }}</strong></div>

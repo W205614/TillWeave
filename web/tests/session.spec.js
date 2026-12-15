@@ -230,13 +230,21 @@ test('总部指派、店长并发核实和手机记录措施', async ({page,brow
   await stale.getByRole('button',{ name:'甲企业' }).click()
   for (const tab of [phone,stale]) {
     await selectDinner(tab)
-    await tab.getByRole('button',{name:/净销售下降 · 有效/}).click()
+    if (tab===phone) {
+      await tab.getByRole('button',{name:'A 店',exact:true}).click()
+      await tab.getByRole('button',{name:'查看并处理本次告警'}).click()
+    } else await tab.getByRole('button',{name:/净销售下降 · 有效/}).click()
     await tab.getByRole('button',{name:'确认异常'}).click()
   }
+  await stale.getByLabel('核实备注').fill('已向当班同事核对')
   await phone.getByRole('button',{name:'提交确认异常'}).click()
   await expect(phone.getByText('人工进度 · 已确认')).toBeVisible()
   await stale.getByRole('button',{name:'提交确认异常'}).click()
   await expect(stale.getByRole('alert')).toContainText('当前人工版本 #2')
+  await expect(stale.getByRole('alert')).toContainText('已向当班同事核对')
+  await expect(stale.getByRole('alert')).toContainText('负责人 captain')
+  await expect(stale.getByRole('button',{name:'复制原输入'})).toBeVisible()
+  await expect(stale.getByRole('button',{name:'提交确认异常'})).toHaveCount(0)
   await stale.close()
   await phone.getByRole('button',{name:'记录措施'}).click()
   await phone.getByLabel('处理措施').fill('晚高峰前核对招牌饭备货')
