@@ -24,19 +24,20 @@ class DailyCoverage {
     }
 
     enum Status { UNKNOWN_START, BEFORE_START, NO_CALENDAR, CLOSED, CLOSED_CONFLICT, NO_SOURCE,
-                  OUTSIDE, ONGOING, STALE, UNRECONCILED, OVERLAP, PARTIAL, COMPLETE }
+                  OUTSIDE, ONGOING, STALE, UNRECONCILED, OVERLAP, REVIEW, PARTIAL, COMPLETE }
     enum State { STALE, ONGOING, OUTSIDE, INCOMPLETE, UNRECONCILED, ELIGIBLE }
     record Region(UUID id, String code, String name) {}
     record Interval(Instant start, Instant end) {}
     record Window(UUID version, Instant start, Instant end, State state, boolean selected) {}
     record Day(Store store, LocalDate day, LocalDate statisticsStart, Region region, Integer calendarRevision,
                String source, Integer sourceVersion, List<Interval> expected, List<Interval> covered,
-               List<Interval> gaps, Status status, List<Window> windows,
+               List<Interval> gaps, Status status, List<Window> windows, Integer selectionVersion,
                BigInteger paidFen, BigInteger refundFen, BigInteger netFen) {}
-    private record Candidate(UUID version, Instant start, Instant end, State state, BigInteger paid, BigInteger refund) {}
+    private record Candidate(UUID version, Instant start, Instant end, State state, BigInteger paid, BigInteger refund,
+                             boolean equivalent, boolean included) {}
     private record Header(Store store, LocalDate day, LocalDate statisticsStart, Region region, Integer revision,
                           String source, Integer sourceVersion, List<Interval> expected,
-                          boolean closedConflict, boolean outside, Instant asOf) {}
+                          boolean closedConflict, boolean outside, Instant asOf, Integer decision, int count) {}
 
     // Authorization and all period components share the caller's repeatable-read transaction.
     List<Day> read(List<Store> authorized, LocalDate from, LocalDate through) {
@@ -63,6 +64,17 @@ class DailyCoverage {
                 ) p on true
                 left join tw.day_conflicts(array[:stores]::uuid[],:first,:last) c
                     on c.store_id=s.store_id and c.business_date=s.day
+            ), decisions as materialized (
+                select distinct on (store_id,business_date) store_id,business_date,revision,calendar_revision,
+                       source_version,definition
+                from tw.window_selection
+                where store_id in (:stores) and business_date between :first and :last
+                order by store_id,business_date,revision desc
+            ), original as (
+                select d.store_id,d.business_date,m.starts_at,m.ends_at,w.version_id,w.selected,
+                       count(*) over (partition by d.store_id,d.business_date) total
+                from decisions d join tw.window_choice w using(store_id,business_date,revision)
+                join tw.metric_version m using(tenant_id,store_id,version_id)
             )
             select d.store_id,d.statistics_start,d.day,d.revision,d.region_id,d.region_code,d.region_name,d.source,
                    d.source_version,d.expected,d.closed_conflict,d.outside_hours,
@@ -78,12 +90,19 @@ class DailyCoverage {
                      else 'ELIGIBLE'
                    end state,
                    m.result->>'paid_fen' paid,m.result->>'refund_fen' refund,
-                   current_timestamp as_of
+                   current_timestamp as_of,u.revision decision,o.total,o.selected,
+                   case when u.calendar_revision=d.revision and u.source_version=d.source_version
+                            and u.definition=:definition and o.version_id is not null and not m.stale
+                        then o.version_id=m.version_id or tw.same_evidence(o.version_id,m.version_id)
+                        else false end equivalent
             from daily d left join tw.latest_metric m on m.tenant_id=d.tenant_id and m.store_id=d.store_id
                 and m.source=d.source and m.definition=:definition
                 and m.starts_at>=d.day::timestamp at time zone 'Asia/Shanghai'
                 and m.starts_at<(d.day+1)::timestamp at time zone 'Asia/Shanghai'
             left join tw.metric_version v on v.tenant_id=m.tenant_id and v.version_id=m.version_id
+            left join decisions u on u.store_id=d.store_id and u.business_date=d.day
+            left join original o on o.store_id=d.store_id and o.business_date=d.day
+                and o.starts_at=m.starts_at and o.ends_at=m.ends_at
             left join tw.reconciled_windows(array[:stores]::uuid[],:first,:last,:definition) w on w.version_id=m.version_id
             order by d.store_id,d.day,m.starts_at,m.ends_at
             """).param("first",from).param("last",through).param("stores",stores.keySet())
@@ -105,7 +124,8 @@ class DailyCoverage {
                         candidates.add(new Candidate(version,rs.getTimestamp("starts_at").toInstant(),
                             rs.getTimestamp("ends_at").toInstant(),state,
                             state==State.ELIGIBLE ? new BigInteger(rs.getString("paid")) : null,
-                            state==State.ELIGIBLE ? new BigInteger(rs.getString("refund")) : null));
+                            state==State.ELIGIBLE ? new BigInteger(rs.getString("refund")) : null,
+                            rs.getBoolean("equivalent"),rs.getBoolean("selected")));
                     }
                 }
                 if (header!=null) days.add(summarize(header,candidates));
@@ -123,30 +143,29 @@ class DailyCoverage {
         }
         return new Header(store,day,rs.getObject("statistics_start",LocalDate.class),region,
             rs.getObject("revision",Integer.class),rs.getString("source"),rs.getObject("source_version",Integer.class),
-            expected,rs.getBoolean("closed_conflict"),rs.getBoolean("outside_hours"),rs.getTimestamp("as_of").toInstant());
+            expected,rs.getBoolean("closed_conflict"),rs.getBoolean("outside_hours"),rs.getTimestamp("as_of").toInstant(),
+            rs.getObject("decision",Integer.class),rs.getInt("total"));
     }
 
-    private static Day summarize(Header h, List<Candidate> windows) {
+    static List<Interval> union(List<Interval> sorted) {
         var covered = new ArrayList<Interval>();
-        var states = EnumSet.noneOf(State.class);
-        boolean overlap = false;
-        Instant lastEnd = null;
-        for (Candidate w : windows) {
-            states.add(w.state());
-            // Even an unusable overlapping publication must be explicitly excluded.
-            if (lastEnd!=null && w.start().isBefore(lastEnd)) overlap = true;
-            if (lastEnd==null || w.end().isAfter(lastEnd)) lastEnd = w.end();
-            if (w.state()!=State.ELIGIBLE) continue;
-            if (covered.isEmpty() || w.start().isAfter(covered.getLast().end())) {
-                covered.add(new Interval(w.start(),w.end()));
+        for (var interval : sorted) {
+            if (covered.isEmpty() || interval.start().isAfter(covered.getLast().end())) {
+                covered.add(interval);
             } else {
                 var last = covered.getLast();
-                if (w.end().isAfter(last.end())) covered.set(covered.size()-1,new Interval(last.start(),w.end()));
+                if (interval.end().isAfter(last.end())) {
+                    covered.set(covered.size()-1,new Interval(last.start(),interval.end()));
+                }
             }
         }
+        return covered;
+    }
+
+    static List<Interval> gaps(List<Interval> expected, List<Interval> covered) {
         var gaps = new ArrayList<Interval>();
         int next = 0;
-        for (var shift : h.expected()) {
+        for (var shift : expected) {
             var cursor = shift.start();
             while (next<covered.size() && covered.get(next).start().isBefore(shift.end())) {
                 var segment = covered.get(next++);
@@ -154,6 +173,22 @@ class DailyCoverage {
                 cursor = segment.end();
             }
             if (cursor.isBefore(shift.end())) gaps.add(new Interval(cursor,shift.end()));
+        }
+        return gaps;
+    }
+
+    private static Day summarize(Header h, List<Candidate> windows) {
+        var covered = union(windows.stream().filter(w -> w.state()==State.ELIGIBLE)
+            .map(w -> new Interval(w.start(),w.end())).toList());
+        var gaps = gaps(h.expected(),covered);
+        var states = EnumSet.noneOf(State.class);
+        boolean overlap = false;
+        Instant lastEnd = null;
+        for (var w : windows) {
+            states.add(w.state());
+            // Even an unusable overlapping publication must be explicitly excluded.
+            if (lastEnd!=null && w.start().isBefore(lastEnd)) overlap = true;
+            if (lastEnd==null || w.end().isAfter(lastEnd)) lastEnd = w.end();
         }
         Status status;
         if (h.closedConflict()) status = Status.CLOSED_CONFLICT;
@@ -170,11 +205,16 @@ class DailyCoverage {
         else if (!gaps.isEmpty()) status = Status.PARTIAL;
         else status = Status.COMPLETE;
 
+        boolean retained = status==Status.OVERLAP && h.decision()!=null && h.count()==windows.size()
+            && windows.stream().allMatch(w -> w.equivalent() && (!w.included() || w.state()==State.ELIGIBLE));
+        if (retained) status = Status.COMPLETE;
+        else if (status==Status.OVERLAP && h.decision()!=null) status = Status.REVIEW;
+
         var rows = new ArrayList<Window>();
         BigInteger paid = BigInteger.ZERO;
         BigInteger refund = BigInteger.ZERO;
         for (var w : windows) {
-            boolean selected = status==Status.COMPLETE && w.state()==State.ELIGIBLE;
+            boolean selected = status==Status.COMPLETE && w.state()==State.ELIGIBLE && (!retained || w.included());
             if (selected) {
                 paid = paid.add(w.paid());
                 refund = refund.add(w.refund());
@@ -183,6 +223,6 @@ class DailyCoverage {
         }
         boolean complete = status==Status.COMPLETE;
         return new Day(h.store(),h.day(),h.statisticsStart(),h.region(),h.revision(),h.source(),h.sourceVersion(),
-            h.expected(),covered,gaps,status,rows,complete?paid:null,complete?refund:null,complete?paid.subtract(refund):null);
+            h.expected(),covered,gaps,status,rows,overlap?h.decision():null,complete?paid:null,complete?refund:null,complete?paid.subtract(refund):null);
     }
 }

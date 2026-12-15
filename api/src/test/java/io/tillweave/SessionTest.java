@@ -10,7 +10,9 @@ import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -771,6 +773,128 @@ class SessionTest {
         }
     }
 
+    // Two independent selectors plus a reader would exceed the shared per-minute login quota.
+    @Nested
+    @DirtiesContext(classMode=DirtiesContext.ClassMode.BEFORE_CLASS)
+    class DailyAndPeriodReports {
+        private String choice(String review, int... selected) {
+            var detail = new JsonMapper().readTree(review);
+            var ids = new java.util.ArrayList<String>();
+            for (var window : detail.get("windows")) ids.add(window.get("version").asString());
+            var keep = java.util.Arrays.stream(selected).mapToObj(ids::get).toList();
+            return """
+                {"day":"2026-12-08","source":"cashier","sourceVersion":1,"calendarRevision":1,
+                 "selectionVersion":%s,"candidates":%s,"selected":%s}
+                """.formatted(detail.get("selectionVersion"),new JsonMapper().writeValueAsString(ids),
+                              new JsonMapper().writeValueAsString(keep)).strip();
+        }
+
+        @Test
+        void concurrentChoice() throws Exception {
+            assertEquals("isolated",System.getenv("TW_TEST_CLUSTER"));
+            String company = "d0000000-0000-0000-0000-000000000030";
+            try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+                 var seed = db.prepareStatement("""
+                     update tw.account set password_hash=? where login in ('daily_results','daily_selector','daily_peer')
+                     """);
+                 var peer = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+                 var hq = HttpClient.newBuilder().cookieHandler(new CookieManager()).build()) {
+                seed.setString(1,encoder.encode(password));
+                assertEquals(3,seed.executeUpdate());
+                var json = new JsonMapper();
+                var ids = new java.util.HashMap<String,String>();
+                for (var entry : java.util.Map.of(client,"daily_selector",peer,"daily_peer",hq,"daily_results").entrySet()) {
+                    var user = entry.getKey();
+                    assertEquals(204,send(user,"login","username="+entry.getValue()+"&password="+password,csrf(user)).statusCode());
+                    var scope = json.readTree(send(user,"session/companies/"+company,"",csrf(user)).body());
+                    for (var shop : scope.get("stores")) ids.put(shop.get("code").asString(),shop.get("id").asString());
+                }
+                String daily = "companies/"+company+"/overview/daily?day=2026-12-08&store=";
+                String path = "companies/"+company+"/stores/"+ids.get("D17")+"/window-selections";
+                String query = "?day=2026-12-08";
+                assertEquals(403,send(hq,path+query,null,null).statusCode());
+                assertEquals(403,send(daily+ids.get("D17"),null,null).statusCode());
+                assertEquals(404,send(path.replace(ids.get("D17"),ids.get("D2"))+query,null,null).statusCode());
+                String review = send(path+query,null,null).body();
+                var data = json.readTree(review);
+                assertFalse(data.has("net") || data.has("paid") || data.has("refund"));
+                assertEquals("OVERLAP",data.get("status").asString());
+                assertEquals(1,data.get("collisions").size());
+                assertEquals(3,data.get("windows").size());
+                String valid = choice(review,0,1);
+                String preview = path+"/preview";
+                var gaps = json.readTree(send(preview,choice(review,0),csrf()).body());
+                assertEquals(1,gaps.get("gaps").size());
+                assertFalse(gaps.get("complete").asBoolean());
+                var conflicts = json.readTree(send(preview,choice(review,0,1,2),csrf()).body());
+                assertEquals(1,conflicts.get("conflicts").size());
+                assertFalse(conflicts.get("complete").asBoolean());
+                String payload = "{\"requestId\":\""+UUID.randomUUID()+"\",\"input\":"+valid+",\"reason\":\"保留完整晚段\"}";
+                var incomplete = send(path,payload.replace(valid,choice(review,0)),csrf());
+                assertEquals(400,incomplete.statusCode());
+                assertEquals("GAP",json.readTree(incomplete.body()).get("issue").asString());
+                assertEquals(400,send(path,payload.replace(valid,choice(review,0,1,2)),csrf()).statusCode());
+                assertEquals(400,send(path,payload.replace("保留完整晚段"," "),csrf()).statusCode());
+                assertEquals(403,send(hq,path,payload,csrf(hq)).statusCode());
+                String outside = path.replace(ids.get("D17"),ids.get("D11"));
+                String span = send(outside+query,null,null).body();
+                assertEquals(400,send(outside+"/preview",choice(span,1),csrf()).statusCode());
+                assertTrue(json.readTree(send(outside+"/preview",choice(span,0,2),csrf()).body()).get("complete").asBoolean());
+                String mismatch = path.replace(ids.get("D17"),ids.get("D12"));
+                String wrong = send(mismatch+query,null,null).body();
+                assertEquals(409,send(mismatch,payload.replace(valid,choice(wrong,0,2)),csrf()).statusCode());
+                assertTrue(json.readTree(send(preview,valid,csrf()).body()).get("complete").asBoolean());
+                String leftToken = csrf();
+                String rightToken = csrf(peer);
+                HttpClient winner;
+                try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                    var gate = new java.util.concurrent.CyclicBarrier(2);
+                    var left = pool.submit(() -> {
+                        gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                        return send(path,payload,leftToken).statusCode();
+                    });
+                    var right = pool.submit(() -> {
+                        gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                        return send(peer,path,payload,rightToken).statusCode();
+                    });
+                    assertEquals(java.util.List.of(201,409),java.util.stream.Stream.of(left.get(),right.get()).sorted().toList());
+                    winner = left.get()==201 ? client : peer;
+                }
+                assertEquals(201,send(winner,path,payload,csrf(winner)).statusCode());
+                assertEquals(409,send(winner,path,payload.replace("完整晚段","午段"),csrf(winner)).statusCode());
+                var after = json.readTree(send(hq,daily+ids.get("D17"),null,null).body());
+                assertEquals("1650.00",after.get("net").asString());
+                assertEquals(1,after.get("selectionVersion").asInt());
+                assertEquals(3,after.get("windows").size());
+                assertFalse(after.get("windows").get(2).get("selected").asBoolean());
+                var retained = json.readTree(send(hq,daily+ids.get("D13"),null,null).body());
+                assertEquals("1650.00",retained.get("net").asString());
+                assertEquals(1,retained.get("selectionVersion").asInt());
+                for (var code : java.util.List.of("D14","D15","D16")) {
+                    var changed = json.readTree(send(hq,daily+ids.get(code),null,null).body());
+                    assertEquals(code.equals("D16")?"STALE":"REVIEW",changed.get("status").asString(),code);
+                    assertTrue(changed.get("net").isNull());
+                }
+                String corrected = path.replace(ids.get("D17"),ids.get("D14"));
+                String updated = choice(send(corrected+query,null,null).body(),0,1);
+                String confirm = payload.replace(valid,updated);
+                HttpClient other = winner==client ? peer : client;
+                assertEquals(409,send(other,corrected,confirm.replace("selectionVersion\":1","selectionVersion\":null"),csrf(other)).statusCode());
+                assertEquals(201,send(other,corrected,confirm,csrf(other)).statusCode());
+                var revised = json.readTree(send(hq,daily+ids.get("D14"),null,null).body());
+                assertEquals("1640.00",revised.get("net").asString());
+                assertEquals(2,revised.get("selectionVersion").asInt());
+                try (var revoke = db.prepareStatement("""
+                    update tw.member set can_select_windows=false where tenant_id=? and role='DATA'
+                    """)) {
+                    revoke.setObject(1,UUID.fromString(company));
+                    assertEquals(2,revoke.executeUpdate());
+                }
+                assertEquals(403,send(winner,path,payload,csrf(winner)).statusCode());
+            }
+        }
+    }
+
     @Test
     void dailyCoverage() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
@@ -785,6 +909,8 @@ class SessionTest {
             var ids = new java.util.HashMap<String,String>();
             for (var shop : scope.get("stores")) ids.put(shop.get("code").asString(),shop.get("id").asString());
             String daily = "companies/"+company+"/overview/daily?day=2026-12-08&store=";
+            assertEquals(403,send("companies/"+company+"/stores/"+ids.get("D3")
+                +"/window-selections?day=2026-12-08",null,null).statusCode());
             var full = json.readTree(send(daily+ids.get("D1"),null,null).body());
             assertEquals("COMPLETE",full.get("status").asString());
             assertEquals("1650.00",full.get("net").asString());

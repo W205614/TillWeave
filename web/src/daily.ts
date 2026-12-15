@@ -1,3 +1,4 @@
+import { shanghaiTime } from './report'
 import type { Store } from './api'
 
 export const status = {
@@ -5,7 +6,7 @@ export const status = {
   CLOSED:'已确认停业', CLOSED_CONFLICT:'停业日有收付，请复核', NO_SOURCE:'主来源未配置',
   OUTSIDE:'营业外有收付，请复核', ONGOING:'营业尚未结束', STALE:'窗口已过期，请重算',
   UNRECONCILED:'收付对账不符，请核对源端', OVERLAP:'窗口重叠，待数据员核定',
-  PARTIAL:'未完整覆盖营业时间', COMPLETE:'全天完整',
+  REVIEW:'原核定需复核', PARTIAL:'未完整覆盖营业时间', COMPLETE:'全天完整',
 }
 export const state = {
   STALE:'待重算', ONGOING:'进行中', OUTSIDE:'跨越营业范围',
@@ -17,5 +18,11 @@ export interface Details {
   store:Store; day:string; statisticsStart:string|null; region:Store|null
   calendarRevision:number|null; source:string|null; sourceVersion:number|null
   expected:Interval[]; covered:Interval[]; gaps:Interval[]; status:keyof typeof status
-  windows:Window[]; paid:string|null; refund:string|null; net:string|null
+  selectionVersion:number|null; windows:Window[]; paid:string|null; refund:string|null; net:string|null
+}
+
+export function label(interval:Interval) {
+  const start = shanghaiTime(interval.start)
+  const end = shanghaiTime(interval.end)
+  return start.slice(11)+' – '+(start.slice(0,10)!==end.slice(0,10)?'次日 ':'')+end.slice(11)
 }

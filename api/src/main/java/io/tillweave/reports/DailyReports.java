@@ -27,12 +27,12 @@ class DailyReports {
 
     record Details(Store store, LocalDate day, LocalDate statisticsStart, Region region, Integer calendarRevision,
                    String source, Integer sourceVersion, List<Interval> expected, List<Interval> covered,
-                   List<Interval> gaps, Status status, List<Window> windows, String paid, String refund, String net) {
+                   List<Interval> gaps, Status status, List<Window> windows, Integer selectionVersion, String paid, String refund, String net) {
         static Details of(Day result) {
             boolean complete = result.status()==Status.COMPLETE;
             return new Details(result.store(),result.day(),result.statisticsStart(),result.region(),result.calendarRevision(),
                 result.source(),result.sourceVersion(),result.expected(),result.covered(),result.gaps(),result.status(),
-                result.windows(),complete?Overview.yuan(result.paidFen()):null,complete?Overview.yuan(result.refundFen()):null,
+                result.windows(),result.selectionVersion(),complete?Overview.yuan(result.paidFen()):null,complete?Overview.yuan(result.refundFen()):null,
                 complete?Overview.yuan(result.netFen()):null);
         }
     }

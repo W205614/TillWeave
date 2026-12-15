@@ -3,7 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { request, RequestError, type Scope } from './api'
 import { money, shanghaiTime, type Published } from './report'
 
-import { status, state, type Interval, type Window, type Details } from './daily'
+import { status, state, label, type Window, type Details } from './daily'
 
 const props = defineProps<{scope:Scope;store?:string;day?:string}>()
 const emit = defineEmits<{ expired:[]; back:[]; choose:[item:Published,store:string] }>()
@@ -29,11 +29,6 @@ async function load() {
   } finally {
     busy.value = false
   }
-}
-function label(interval:Interval) {
-  const start = shanghaiTime(interval.start)
-  const end = shanghaiTime(interval.end)
-  return start.slice(11)+' – '+(start.slice(0,10)!==end.slice(0,10)?'次日 ':'')+end.slice(11)
 }
 function inspect(w:Window) {
   const d = data.value!
@@ -69,6 +64,7 @@ onUnmounted(() => {active=false})
       <p>主来源 {{ data.source ?? '未配置' }} <span v-if="data.sourceVersion">· 版本 {{ data.sourceVersion }}</span></p>
       <div class="result" :class="{complete:data.status==='COMPLETE'}">
         <strong>{{ status[data.status] }}</strong>
+        <span v-if="data.selectionVersion"> · 核定版本 {{ data.selectionVersion }}</span>
         <div v-if="data.net!==null">
           全天净销售 <strong>{{ money(data.net) }}</strong>
           <small>支付 {{ money(data.paid) }}　退款 {{ money(data.refund) }}</small>
@@ -84,7 +80,7 @@ onUnmounted(() => {active=false})
       <p v-if="!data.windows.length">无已发布窗口</p>
       <ul>
         <li v-for="w in data.windows" :key="w.version">
-          <div>{{ label(w) }}<small>{{ w.selected?'已纳入':state[w.state] }}</small></div>
+          <div>{{ label(w) }}<small>{{ w.selected?'已纳入':data.selectionVersion && data.status==='COMPLETE'?'已排除':state[w.state] }}</small></div>
           <button class="switch" @click="inspect(w)">查看时段</button>
         </li>
       </ul>
