@@ -294,6 +294,18 @@ class SessionTest {
             assertEquals(1,actual.get("revision").asInt());
             assertEquals(201,send(calendar,"{\"revision\":1,\"shifts\":[]}",csrf()).statusCode());
             assertEquals(2,json.readTree(send(calendar,null,null).body()).get("revision").asInt());
+            String sku = "companies/"+company+"/organization/skus/MEAL";
+            String meal = """
+                {"effectiveAt":"2026-12-08T10:00:00+08:00","name":"套餐","category":"餐品","onSale":true}
+                """;
+            assertEquals(400,send(sku,meal.replace("套餐"," "),csrf()).statusCode());
+            assertEquals(201,send(sku,meal,csrf()).statusCode());
+            assertEquals(409,send(sku,meal.replace("套餐","改名"),csrf()).statusCode());
+            assertEquals(201,send(sku,meal.replace("10:00","19:00").replace("true","false"),csrf()).statusCode());
+            var revisions = json.readTree(send(sku,null,null).body());
+            assertEquals(2,revisions.size());
+            assertFalse(revisions.get(0).get("onSale").asBoolean());
+            assertTrue(revisions.get(1).get("onSale").asBoolean());
             assertEquals(409, send(stores, data, csrf()).statusCode());
             assertEquals(0, json.readTree(send("companies/" + company + "/scope",null,null).body())
                     .get("stores").size());
@@ -306,6 +318,7 @@ class SessionTest {
             assertEquals(403, send(path, data, csrf()).statusCode());
             assertEquals(403,send(calendar,null,null).statusCode());
             assertEquals(403,send(calendar,shift,csrf()).statusCode());
+            assertEquals(403,send(sku,meal,csrf()).statusCode());
         }
     }
 

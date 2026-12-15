@@ -77,6 +77,7 @@ if [ "$mode" = web ]; then
     export TW_API_ORIGIN
     cd ../web
     npm test -- --grep-invert '补齐后'
+    docker exec "$db" psql -X -U tw_api -f /db/test/assortment.sql
     publish_demo complete
     npm test -- --grep '补齐后' --output=test-results/complete
 fi
