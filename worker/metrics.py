@@ -18,7 +18,8 @@ def sales(conn, store_id, window):
             FROM tw.delivery WHERE store_id=%s AND source=%s
             ORDER BY batch,revision DESC
         )
-        SELECT d.delivery_id, f->>'file', p.filename IS NOT NULL, posted.delivery_id IS NOT NULL
+        SELECT d.delivery_id, f->>'file', p.filename IS NOT NULL, posted.delivery_id IS NOT NULL,
+               (f->>'rows')::bigint
         FROM latest d CROSS JOIN LATERAL jsonb_array_elements(d.manifest->'files') f
         LEFT JOIN tw.delivery_part p ON p.tenant_id=tw.current_tenant()
             AND p.delivery_id=d.delivery_id AND p.filename=f->>'file'
@@ -28,12 +29,15 @@ def sales(conn, store_id, window):
         ORDER BY d.delivery_id,f->>'file'
     """, (store_id, window.source, window.start, window.end)).fetchall()
     sources = {}
-    for _, filename, present, posted in control:
+    inventory_rows = 0
+    for _, filename, present, posted, rows in control:
         kind = filename.split("-")[0]
         group = sources.setdefault(kind, {"received": 0, "expected": 0, "posted": True})
         group["expected"] += 1
         group["received"] += int(present)
         group["posted"] &= posted
+        if kind == "inventory":
+            inventory_rows += rows
 
     def ready(kind):
         return kind in sources and sources[kind]["posted"]
@@ -84,6 +88,7 @@ def sales(conn, store_id, window):
                 products.append(order)
     return {
         "sources": sources,
+        "inventory_rows": inventory_rows,
         "deliveries": sorted({str(row[0]) for row in control}),
         "calendar": calendar[0] if calendar else None,
         "region": str(calendar[1]) if calendar else None,

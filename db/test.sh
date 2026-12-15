@@ -124,7 +124,7 @@ if [ "$mode" = web ]; then
         -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
         --entrypoint java "$image" -jar target/api-0.1.0-SNAPSHOT.jar)
     unset TW_AGENT_TOKEN
-    npm test -- --grep '补齐后' --output=test-results/complete
+    TW_TEST_AGENT=$stub npm test -- --grep '补齐后' --output=test-results/complete
     publish_demo next
     npm test -- --grep '推进复盘次日' --output=test-results/next
     publish_demo review

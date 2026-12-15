@@ -1,7 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 
-test('补齐后两店同名商品与跨日退款的调查证据', async ({page}) => {
-  test.setTimeout(60000)
+async function enterFocus(page) {
   await page.goto('/')
   await page.getByLabel('账号').fill('viewer')
   await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
@@ -13,6 +13,12 @@ test('补齐后两店同名商品与跨日退款的调查证据', async ({page})
   await windows.getByRole('button',{name:'查全部日期'}).click()
   await windows.getByRole('button',{name:/focus.*2026-12-08.*18:00–20:00/}).click()
   await expect(page.locator('.summary')).toContainText('北京时间 · focus')
+  return windows
+}
+
+test('补齐后两店同名商品与跨日退款的调查证据', async ({page}) => {
+  test.setTimeout(60000)
+  const windows = await enterFocus(page)
   await expect(page.getByText('可比门店 2/2')).toBeVisible()
 
   const ready = page.waitForResponse(r => r.url().endsWith('/answer') && r.status()===200)
@@ -113,4 +119,41 @@ test('补齐后两店同名商品与跨日退款的调查证据', async ({page})
   await original.getByRole('button',{name:'采取措施后有变化吗？'}).click()
   await original.getByRole('button',{name:/措施生效时点/}).click()
   await expect(original.locator('.proof .review')).toContainText('原证据')
+})
+
+test('补齐后调查执行前和请求在途的取消互斥', async ({page}) => {
+  await enterFocus(page)
+
+  async function cancel() {
+    const response = page.waitForResponse(r=>r.url().endsWith('/answer/cancel'))
+    await page.getByRole('button',{name:'取消调查'}).click()
+    expect((await response).status()).toBe(204)
+    await expect(page.getByText(/取消已受理/)).toBeVisible()
+  }
+
+  // Hold the actual submission until the cancellation transaction commits.
+  const gate = Promise.withResolvers()
+  await page.route('**/inquiries/*/answer',async route=>{
+    await gate.promise
+    await route.continue()
+  },{times:1})
+  const sent = page.waitForRequest(r=>r.url().endsWith('/answer'))
+  const ask = page.getByRole('button',{name:'解释这次变化'})
+  await ask.click()
+  await sent
+  await cancel()
+  gate.resolve()
+  const answer = page.locator('.answer')
+  await expect(answer).toContainText('已取消调查')
+  await expect(answer).toContainText('模型请求 0 次')
+
+  // Hold the first provider response. No subsequent step should start.
+  const control = (...args) => execFileSync('docker',['exec',process.env.TW_TEST_AGENT,...args],{encoding:'utf8'})
+  control('touch','/tmp/hold')
+  await ask.click()
+  await expect.poll(()=>control('sh','-c','if test -f /tmp/started; then echo ready; fi')).toContain('ready')
+  await cancel()
+  control('touch','/tmp/resume')
+  await expect(answer).toContainText('已取消调查')
+  await expect(answer).toContainText('模型请求 1 次')
 })

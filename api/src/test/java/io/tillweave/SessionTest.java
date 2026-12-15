@@ -666,6 +666,10 @@ class SessionTest {
             assertEquals(0,before.get("windows").asInt());
             assertTrue(before.get("calendarRevision").isNull());
             assertFalse(before.get("viewer").asBoolean());
+            String sources = store+"/primary-sources";
+            var emptySources = send(sources,null,null);
+            assertEquals(200,emptySources.statusCode());
+            assertEquals("[]",emptySources.body());
             String calendar = store+"/calendar/2026-12-08";
             String calendarChange = calendar+"?requestId="+UUID.randomUUID();
             String start = store+"/statistics-start";
@@ -680,6 +684,47 @@ class SessionTest {
                 assertEquals(1,metric.executeUpdate());
             }
             assertEquals("[]",send(stale,null,null).body());
+            String firstSource = """
+                {"requestId":"%s","version":0,"effectiveDate":"2000-01-01","source":"test-lunch","inventory":"CHANGES"}
+                """.formatted(UUID.randomUUID());
+            assertEquals(400,send(sources,firstSource.replace("CHANGES","INVALID"),csrf()).statusCode());
+            assertEquals(400,send(sources,firstSource.replace("test-lunch","test lunch"),csrf()).statusCode());
+            var firstReceipt = send(sources,firstSource,csrf());
+            assertEquals(201,firstReceipt.statusCode());
+            assertEquals(firstReceipt.body(),send(sources,firstSource,csrf()).body());
+            assertEquals(409,send(sources,firstSource.replace("test-lunch","wrong"),csrf()).statusCode());
+            assertTrue(send(stale,null,null).body().contains("test-lunch"));
+            assertEquals(409,send(sources,firstSource.replace("2000","2001").replace(":0",":1")
+                .replace(json.readTree(firstSource).get("requestId").asString(),UUID.randomUUID().toString()),csrf()).statusCode());
+            String sourceToken = csrf();
+            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var changes = new java.util.ArrayList<java.util.concurrent.Future<HttpResponse<String>>>();
+                var gate = new java.util.concurrent.CyclicBarrier(2);
+                for (int i=1;i<=2;i++) {
+                    String change = """
+                        {"requestId":"%s","version":1,"effectiveDate":"9998-01-0%d","source":"next","inventory":"SNAPSHOT"}
+                        """.formatted(UUID.randomUUID(),i);
+                    changes.add(pool.submit(() -> {
+                        gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                        return send(sources,change,sourceToken);
+                    }));
+                }
+                var codes = new java.util.TreeSet<Integer>();
+                for (var change : changes) codes.add(change.get().statusCode());
+                assertEquals(java.util.Set.of(201,409),codes);
+            }
+            var history = json.readTree(send(sources,null,null).body());
+            assertEquals(2,history.size());
+            assertEquals(2,history.get(0).get("version").asInt());
+            assertEquals("test-lunch",history.get(1).get("source").asString());
+            assertEquals("[]",send(sources+"?page=1",null,null).body());
+            assertEquals(400,send(sources+"?page=-1",null,null).statusCode());
+            var chosen = json.readTree(send(north,null,null).body()).get(0);
+            assertEquals("test-lunch",chosen.get("source").asString());
+            assertEquals("CHANGES",chosen.get("evidence").asString());
+            assertEquals(1,chosen.get("sourceVersion").asInt());
+            assertEquals("next",json.readTree(send(north.replace("2026","9999"),null,null).body())
+                .get(0).get("source").asString());
             var requestId = UUID.randomUUID().toString();
             String date = """
                 {"requestId":"%s","date":"2026-11-20"}
@@ -777,6 +822,8 @@ class SessionTest {
             assertEquals(403,send(calendar,null,null).statusCode());
             assertEquals(403,send(stale,null,null).statusCode());
             assertEquals(403,send(ready,null,null).statusCode());
+            assertEquals(403,send(sources,null,null).statusCode());
+            assertEquals(403,send(sources,firstSource,csrf()).statusCode());
             assertEquals(403,send(calendarChange,shift,csrf()).statusCode());
             assertEquals(403,send(products,null,null).statusCode());
             assertEquals(403,send(createSku,meal,csrf()).statusCode());
@@ -890,6 +937,17 @@ class SessionTest {
             assertEquals("-700.00",card.get("facts").get("compare.0.net").get("value").asString());
             assertEquals(card,json.readTree(send(answer,null,null).body()));
             assertEquals(409,send(answer,ask,csrf()).statusCode());
+            String early = inquiries+"/"+json.readTree(send(inquiries,open,csrf()).body()).get("id").asString()+"/answer";
+            assertEquals(403,send(early+"/cancel","{}",null).statusCode());
+            assertEquals(204,send(early+"/cancel","{}",csrf()).statusCode());
+            assertEquals(204,send(early+"/cancel","{}",csrf()).statusCode());
+            var stopped = json.readTree(send(early,ask,csrf()).body());
+            assertEquals("cancelled",stopped.get("trace").get("status").asString());
+            assertEquals(0,stopped.get("trace").get("requests").asInt());
+            assertTrue(stopped.get("trace").get("refs").isEmpty());
+            assertEquals(stopped,json.readTree(send(early,null,null).body()));
+            assertEquals(409,send(answer+"/cancel","{}",csrf()).statusCode());
+            assertEquals(card,json.readTree(send(answer,null,null).body()));
             String follow = open.replace("{","{\"previous\":\""+id+"\",");
             assertEquals(201,send(inquiries,follow,csrf()).statusCode());
             var storeA = a.get(0).get("id").asString();

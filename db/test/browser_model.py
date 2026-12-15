@@ -1,7 +1,9 @@
 """Isolated browser fixture. Replace only the provider's HTTP transport."""
+import asyncio
 import json
 import os
 import secrets
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -31,6 +33,10 @@ def respond(payload):
 
 async def upstream(transport, request):
     assert str(request.url) == ENDPOINT
+    if Path("/tmp/hold").exists():
+        Path("/tmp/started").touch()
+        while not Path("/tmp/resume").exists():
+            await asyncio.sleep(.05)
     payload = json.loads(request.content)
     assert not payload["store"]
     assert not any(marker in str(payload["input"]) for marker in ("RICE", "OTHER", "招牌饭", "A 店", "B 店"))

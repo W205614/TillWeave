@@ -55,20 +55,22 @@ if sh ops/database.sh restore "$dir"; then
 fi
 if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
     cp -r /db /tmp/fault
-    echo "SELECT 1/0;" >> /tmp/fault/migrations/027_handling_deadline.sql
+    echo "SELECT 1/0;" >> /tmp/fault/migrations/028_primary_source.sql
     PGPASSWORD=$(cat /run/secrets/db_migrate)
     export PGPASSWORD
     sh /tmp/fault/migrate.sh'; then
     echo 'Injected failure did not stop migration' >&2
     exit 1
 fi
-test "$(sql "select max(version),to_regclass('tw.continuous_inventory') is null,to_regclass('tw.pending_deliveries') is null from tw.migration")" = '21|t|t'
+test "$(sql "select max(version),to_regclass('tw.continuous_inventory') is null,to_regclass('tw.pending_deliveries') is null,to_regclass('tw.primary_source') is null from tw.migration")" = '21|t|t|t'
 test "$before" = "$(check_data)"
 test "$(sql "select count(*) from information_schema.columns where table_schema='tw' and table_name='handling' and column_name='deadline'")" = 0
 compose run --rm -T --no-deps migrate
 test "$(sql 'select max(version) from tw.migration')" = "$(ls db/migrations/*.sql | wc -l | tr -d ' ')"
 test "$before" = "$(check_data)"
 test "$(sql "select count(*) from tw.handling where note='legacy' and deadline is null and deadline_action='KEEP'")" = 1
+test "$(sql "select count(*) from tw.primary_source")" = 0
+test "$(sql "select count(*) from tw.metric_version where primary_version is not null")" = 0
 test "$(sql "select count(*) from tw.continuous_inventory")" = 0
 test "$(sql "set role tw_api; select count(*) from tw.pending_deliveries")" = 0
 test "$(sql "set role tw_api; set tw.tenant_id='a0000000-0000-0000-0000-000000000001';

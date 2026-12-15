@@ -9,7 +9,7 @@ type Segment = {start:number; end:number; state:string; change:string; current:s
 type Fact = {label:string; value:string; observation:string|null; sku:string|null; segment:Segment|null}
 type Card = {
   id:string; facts:Record<string,Fact>
-  trace:{status:string; question:string; refs:string[]; check:string|null; requests:number}
+  trace:{status:string; question:string|null; refs:string[]; check:string|null; requests:number}
 }
 const { company, report, row, selection } = defineProps<{
   company:string; report:Report; row?:Row; selection?:{sku:string; from?:number; until?:number}
@@ -38,6 +38,8 @@ const choices = ref(false)
 const busy = ref(false)
 const error = ref('')
 const pending = ref('')
+const cancelling = ref(false)
+const notice = ref('')
 const controller = new AbortController()
 const { signal } = controller
 const locations = row ? [row] : report.rows
@@ -138,7 +140,7 @@ function failed(e:unknown) {
 async function ask(question:string) {
   if (busy.value) return
   busy.value = true
-  error.value = selected.value = ''
+  error.value = selected.value = notice.value = ''
   choices.value = false
   try {
     const {id} = await submit<{id:string}>(endpoint,{trace:report.trace,store:row?.store.id,selection,previous:card.value?.id})
@@ -146,16 +148,28 @@ async function ask(question:string) {
     card.value = await submit<Card>(`${endpoint}/${id}/answer`,{question,store:row?.store.id})
   } catch (e) {
     failed(e)
+    if (pending.value && !(e instanceof RequestError) && !signal.aborted) {
+      error.value = '暂时无法确认本轮结果，已发出的请求仍可能计费。'
+    }
   } finally {
     pending.value = ''
     busy.value = false
   }
 }
 async function cancel() {
+  const id = pending.value
+  cancelling.value = true
   try {
-    await submit(`${endpoint}/${pending.value}/answer/cancel`,{})
+    await submit(endpoint+'/'+id+'/answer/cancel',{})
+    if (pending.value===id) notice.value = '取消已受理，等待在途请求结束，已发送的请求仍可能计费。'
   } catch (e) {
-    failed(e)
+    if (signal.aborted) return
+    if (e instanceof RequestError && [401,403,404].includes(e.status)) return emit('expired')
+    if (pending.value!==id) return
+    notice.value = e instanceof RequestError && e.status===409
+      ? '调查已结束，无法取消。' : '暂时无法确认取消结果，可以再次取消。'
+  } finally {
+    cancelling.value = false
   }
 }
 async function verify(key:string) {
@@ -200,7 +214,7 @@ onUnmounted(() => controller.abort())
       <button v-if="row && !gap" :aria-expanded="choices" :disabled="busy" @click="choices=!choices">
         {{ card ? '继续追问' : '核对我的判断' }}
       </button>
-      <button v-if="pending" @click="cancel">取消调查</button>
+      <button v-if="pending" :disabled="cancelling" @click="cancel">取消调查</button>
     </div>
     <small v-if="selection">商品实付按全时段，销量按所选区间。净销售、支付和退款均为整店全时段，不能与商品数据相加。</small>
     <div v-if="choices" class="options">
@@ -208,19 +222,19 @@ onUnmounted(() => controller.abort())
               :key="key" @click="ask(key)">{{ questions[key] }}</button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="busy" aria-live="polite">{{ pending ? '正在调查，最长等待 30 秒…' : '正在核对范围和版本…' }}</p>
+    <p v-if="busy" aria-live="polite">{{ pending ? notice || '正在调查，最长等待 30 秒…' : '正在核对范围和版本…' }}</p>
     <div v-if="card && !pending" class="answer" aria-live="polite">
-      <strong>{{ questions[card.trace.question] }}</strong>
+      <strong>{{ card.trace.question ? questions[card.trace.question] : '本轮未执行' }}</strong>
       <p v-if="!complete" class="notice">{{ incomplete[card.trace.status] ?? '本轮未完成分析。' }}</p>
       <template v-else>
-        <template v-if="!['refund','recovery'].includes(card.trace.question)">
-        <p v-if="shortage">
-          <b>缺货前销量已下降。</b>{{ shortage.before.range }} 有货时已比上周少卖
-          {{ shortage.before.change.slice(1) }} 份，{{ shortage.during.range }} 缺货期间销量变化
-          {{ shortage.during.change }} 份。缺货无法解释全部差异。
-        </p>
-        <p v-else-if="facts['transactions.0.stock_gap']">{{ facts['transactions.0.stock_gap'].value }}，无法据此确认缺货影响。</p>
-        <p v-else-if="facts['transactions.0.segment_1']">仅凭库存和销量不能确定原因，请对照各时段的变化。</p>
+        <template v-if="card.trace.question!=='refund' && card.trace.question!=='recovery'">
+          <p v-if="shortage">
+            <b>缺货前销量已下降。</b>{{ shortage.before.range }} 有货时已比上周少卖
+            {{ shortage.before.change.slice(1) }} 份，{{ shortage.during.range }} 缺货期间销量变化
+            {{ shortage.during.change }} 份。缺货无法解释全部差异。
+          </p>
+          <p v-else-if="facts['transactions.0.stock_gap']">{{ facts['transactions.0.stock_gap'].value }}，无法据此确认缺货影响。</p>
+          <p v-else-if="facts['transactions.0.segment_1']">仅凭库存和销量不能确定原因，请对照各时段的变化。</p>
         </template>
         <p>{{ comparison }}</p>
         <p>下一步 · {{ checks[card.trace.check ?? 'none'] }}</p>
