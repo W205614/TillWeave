@@ -535,7 +535,7 @@ class SessionTest {
             for (var bad : java.util.List.of("0","-1","0.001","1e2","92233720368547758.08","")) {
                 assertEquals(400,send(original,batch.replace("100.01",bad),token).statusCode());
             }
-            assertEquals(400,send(original,batch.replace(second,first).replace("01-03","01-02"),token).statusCode());
+            assertEquals(400,send(original,batch.replace(second,first).replace("2099-01-03","2099-01-02"),token).statusCode());
             assertEquals(404,send(original,batch.replace(second,UUID.randomUUID().toString()),token).statusCode());
             for (var date : java.util.List.of("2099-01-01","2099-01-04","2099-01-05")) {
                 assertEquals(409,send(original,batch.replace("2099-01-03",date),token).statusCode());
@@ -546,7 +546,7 @@ class SessionTest {
             assertEquals(201,accepted.statusCode(),accepted.body());
             assertEquals(2,json.readTree(accepted.body()).get("count").asInt());
             assertEquals(accepted.body(),send(original,batch,token).body());
-            assertEquals(409,send(original,batch.replace("200","210"),token).statusCode());
+            assertEquals(409,send(original,batch.replace("\"amount\":\"200\"","\"amount\":\"210\""),token).statusCode());
             var next = batch.replace(":0",":1").replace("100.01","101.02").replace("开店计划","修订");
             assertEquals(409,send(post+UUID.randomUUID(),next.replaceFirst(":1",":0"),token).statusCode());
             var published = json.readTree(send(view,selection,token).body());
@@ -1187,7 +1187,7 @@ class SessionTest {
             assertEquals(firstReceipt.body(),send(sources,firstSource,csrf()).body());
             assertEquals(409,send(sources,firstSource.replace("test-lunch","wrong"),csrf()).statusCode());
             assertTrue(send(stale,null,null).body().contains("test-lunch"));
-            assertEquals(409,send(sources,firstSource.replace("2000","2001").replace(":0",":1")
+            assertEquals(409,send(sources,firstSource.replace("2000-01-01","2001-01-01").replace(":0",":1")
                 .replace(json.readTree(firstSource).get("requestId").asString(),UUID.randomUUID().toString()),csrf()).statusCode());
             String sourceToken = csrf();
             try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
@@ -1236,7 +1236,7 @@ class SessionTest {
                 }));
                 for (var response : submissions) assertEquals(201,response.get().statusCode());
             }
-            assertEquals(409,send(start,date.replace("11-20","11-21"),csrf()).statusCode());
+            assertEquals(409,send(start,date.replace("2026-11-20","2026-11-21"),csrf()).statusCode());
             assertEquals(409,send(start,date.replace(requestId,UUID.randomUUID().toString()),csrf()).statusCode());
             assertTrue(send(directory+"?q=north",null,null).body().contains("2026-11-20"));
             try (var check = db.prepareStatement("select count(*) from tw.audit where request_id=?")) {
