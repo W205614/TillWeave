@@ -208,6 +208,38 @@ class SessionTest {
             assertEquals("1960.00",data.get("baseline").get("net").asString());
             assertEquals(2,data.get("rows").size());
             assertEquals(1,data.get("rows").get(1).get("current").get("received").asInt());
+            var shop = data.get("rows").get(0);
+            String evidence = "companies/"+first+"/stores/"+shop.get("store").get("id").asString()+"/";
+            String pair = "?current="+shop.get("current").get("version").asString()
+                +"&baseline="+shop.get("baseline").get("version").asString();
+            String investigation = evidence+"investigation"+pair;
+            var detail = send(investigation,null,null);
+            assertEquals(200,detail.statusCode(),detail.body());
+            var findings = json.readTree(detail.body());
+            assertEquals("-600.00",findings.get("paidChange").asString());
+            assertEquals("100.00",findings.get("refundChange").asString());
+            assertEquals("RICE",findings.get("selected").asString());
+            var segments = findings.get("segments");
+            assertEquals(3,segments.size());
+            assertEquals("-8",segments.get(0).get("change").asString());
+            assertEquals(1800,segments.get(1).get("start").asInt());
+            assertEquals(4200,segments.get(1).get("end").asInt());
+            assertEquals("缺货",segments.get(1).get("state").asString());
+            assertEquals("-14",segments.get(1).get("change").asString());
+            assertEquals("-2",segments.get(2).get("change").asString());
+            assertEquals(404,send(investigation.replace(shop.get("baseline").get("version").asString(),
+                data.get("rows").get(1).get("baseline").get("version").asString()),null,null).statusCode());
+            String events = evidence+"events"+pair+"&kind=";
+            String slice = events+"line&sku=RICE&from=1800&until=4200";
+            assertEquals(14,json.readTree(send(slice+"&prior=true",null,null).body()).get("events").size());
+            assertEquals(0,json.readTree(send(slice,null,null).body()).get("events").size());
+            assertEquals(400,send(events+"payment&page=-1",null,null).statusCode());
+            var payments = json.readTree(send(events+"payment&page=3",null,null).body());
+            assertEquals(10,payments.get("events").size());
+            assertFalse(payments.get("more").asBoolean());
+            var refunds = json.readTree(send(events+"refund",null,null).body()).get("events");
+            assertEquals(3,refunds.size());
+            assertTrue(refunds.get(2).get("original").asString().startsWith("2026-12-07"));
             String onlyB = overview+"?store="+a.get(1).get("id").asString();
             assertTrue(json.readTree(send(onlyB,null,null).body()).get("difference").isNull());
             assertEquals(404,send(overview+"?store="+UUID.randomUUID(),null,null).statusCode());
@@ -231,6 +263,8 @@ class SessionTest {
                 """);
             assertEquals(0, json.readTree(send(scope,null,null).body()).get("stores").size());
             assertEquals(404,send(onlyB,null,null).statusCode());
+            assertEquals(404,send(investigation,null,null).statusCode());
+            assertEquals(404,send(slice,null,null).statusCode());
             assertEquals(0,json.readTree(send(overview,null,null).body()).get("rows").size());
         }
     }
