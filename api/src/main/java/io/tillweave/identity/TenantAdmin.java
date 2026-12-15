@@ -19,7 +19,10 @@ class TenantAdmin {
     private final BCryptPasswordEncoder encoder;
     private final TransactionTemplate tx;
 
-    TenantAdmin(JdbcClient db, BCryptPasswordEncoder encoder, TransactionTemplate tx) {
+    private final TenantAccess access;
+
+    TenantAdmin(JdbcClient db, BCryptPasswordEncoder encoder, TransactionTemplate tx, TenantAccess access) {
+        this.access = access;
         this.db = db;
         this.encoder = encoder;
         this.tx = tx;
@@ -51,8 +54,8 @@ class TenantAdmin {
                     .params(tenant,request.name().strip()).update();
                 db.sql("insert into tw.member(tenant_id,account_id,role) values (?,?,'ADMIN')")
                     .params(tenant,admin).update();
-                audit(actor, "TENANT_CREATED", tenant);
-                audit(actor, "ADMIN_ASSIGNED", admin);
+                access.audit(actor, "TENANT_CREATED", tenant);
+                access.audit(actor, "ADMIN_ASSIGNED", admin);
             });
         } catch (DuplicateKeyException conflict) {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
@@ -68,7 +71,7 @@ class TenantAdmin {
             scope(tenant);
             if (db.sql("update tw.tenant set active=false where tenant_id=? and active")
                     .param(tenant).update() == 1) {
-                audit(actor, "TENANT_DISABLED", tenant);
+                access.audit(actor, "TENANT_DISABLED", tenant);
             } else if (!db.sql("select exists(select from tw.tenant where tenant_id=?)")
                     .param(tenant).query(Boolean.class).single()) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -85,8 +88,4 @@ class TenantAdmin {
         db.sql("select set_config('tw.tenant_id',?,true)").param(tenant.toString()).query(String.class).single();
     }
 
-    private void audit(UUID actor, String action, UUID target) {
-        db.sql("insert into tw.audit(tenant_id,actor_id,action,target) values(tw.current_tenant(),?,?,?)")
-            .params(actor,action,target).update();
-    }
 }
