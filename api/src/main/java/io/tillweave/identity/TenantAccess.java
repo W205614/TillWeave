@@ -3,6 +3,7 @@ package io.tillweave.identity;
 import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -56,6 +57,29 @@ public class TenantAccess {
             order by s.code
             """).params(actor.id(), actor.id())
             .query((rs,i) -> new Store(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3))).list();
+    }
+
+    public record Receipt(UUID target, long version) {}
+
+    // Call inside the authorized transaction. Canonical input must exclude credentials.
+    public Receipt change(UUID actor, String action, UUID request, String input, Supplier<Receipt> write) {
+        db.sql("""
+            select pg_advisory_xact_lock(hashtextextended(tw.current_tenant()::text || ? || ?, 0))
+            """).params(actor.toString(),request.toString()).query((row,i) -> true).single();
+        var previous = db.sql("""
+            select target,result_version,action=? and request_digest=sha256(convert_to(?,'UTF8'))
+            from tw.audit where actor_id=? and request_id=? and request_digest is not null
+            """).params(action,input,actor,request).query((row,i) -> {
+                if (!row.getBoolean(3)) throw new ResponseStatusException(HttpStatus.CONFLICT);
+                return new Receipt(row.getObject(1,UUID.class),row.getLong(2));
+            }).optional();
+        if (previous.isPresent()) return previous.get();
+        var result = write.get();
+        db.sql("""
+            insert into tw.audit(tenant_id,actor_id,action,target,request_id,request_digest,result_version)
+            values(tw.current_tenant(),?,?,?,?,sha256(convert_to(?,'UTF8')),?)
+            """).params(actor,action,result.target(),request,input,result.version()).update();
+        return result;
     }
 
     public void audit(UUID actor, String action, UUID target) {
