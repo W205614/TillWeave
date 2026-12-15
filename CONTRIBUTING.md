@@ -2,6 +2,8 @@
 
 使用 Docker Linux 容器和 POSIX shell。运行 `sh db/test.sh` 无需本机数据库或凭据。测试会创建合成数据，请勿在已有数据库执行测试 SQL。
 
+执行 `python -m unittest demo.test_generate worker.test_quality` 验证源交付和 Worker 质检，使用 Python 3.13 标准库。
+
 ## 数据库
 
 Compose 开发环境按 [README](README.md) 启动，已包含初始化步骤。使用 Docker Compose v2.30+ 和 OpenSSL 运行 `sh db/test-compose.sh`，无需提供机密。脚本使用随机项目名和独立卷，重建容器后检查数据，再故意修改容器内的迁移副本。预期迁移退出 3，探测服务保持未启动，测试整体退出 0。测试移除本次容器和网络，保留输出所列的合成数据卷。
