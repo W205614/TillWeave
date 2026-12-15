@@ -78,8 +78,12 @@ if [ "$mode" = web ]; then
     TW_API_ORIGIN="http://$(docker port "$db" 8080/tcp)"
     export TW_API_ORIGIN
     cd ../web
-    npm test -- --grep-invert '补齐后'
+    npm test -- --grep-invert '补齐后|推进复盘'
     docker exec "$db" psql -X -U tw_api -f /db/test/assortment.sql
     publish_demo complete
     npm test -- --grep '补齐后' --output=test-results/complete
+    publish_demo next
+    npm test -- --grep '推进复盘次日' --output=test-results/next
+    publish_demo review
+    npm test -- --grep '推进复盘下周' --output=test-results/review
 fi

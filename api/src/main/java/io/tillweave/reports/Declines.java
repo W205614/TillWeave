@@ -30,7 +30,7 @@ class Declines {
                     String net, String priorNet, Long priorOrders, int definition,
                     int latestRevision, String latestConclusion) {}
 
-    private static String yuan(String fen) {
+    static String yuan(String fen) {
         return fen == null ? null : Overview.yuan(new BigInteger(fen));
     }
 

@@ -210,6 +210,7 @@ test('总部指派、店长并发核实和手机记录措施', async ({page,brow
   await phone.screenshot({path:'test-results/action-390.png'})
   await phone.getByRole('button',{name:'提交记录措施'}).click()
   await expect(phone.getByText('人工进度 · 已处理')).toBeVisible()
+  await expect(phone.locator('.review')).toContainText('次日观察 · 等待发布')
   await mobile.close()
   await page.reload()
   await page.getByRole('button',{ name:'甲企业' }).click()
@@ -323,6 +324,36 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await expect(page.locator('.legend')).toContainText('本期 ¥3,060')
   await expect(page.locator('.legend')).toContainText('上周 ¥3,760')
 })
+
+for (const stage of ['次日','下周']) {
+  test('推进复盘'+stage, async ({page}) => {
+    await page.setViewportSize({width:390,height:844})
+    await enter(page,'captain')
+    await page.getByRole('button',{ name:'筛选' }).click()
+    await page.getByLabel('营业日',{exact:true}).fill('2026-12-08')
+    await page.getByRole('button',{name:'查询',exact:true}).click()
+    await page.getByRole('button',{name:/净销售下降 · 有效 · 已处理/}).click()
+    const review = page.locator('.review')
+    await expect(review).toContainText('原证据 #1')
+    await expect(review).toContainText('¥1,600 · 较当日最新净销售 ¥340')
+    await expect(review).toContainText('生效后首个完整时段 · 2026/12/9')
+    expect(await review.evaluate(e => e.scrollWidth<=e.clientWidth)).toBeTruthy()
+    if (stage==='次日') {
+      await expect(review).toContainText('下周同日 · 等待发布')
+      await expect(review).not.toContainText('¥1,900')
+      return
+    }
+    await expect(review).toContainText('¥1,900 · 较当日最新净销售 ¥640')
+    await page.getByRole('button',{name:'更正措施'}).click()
+    await page.getByLabel('处理措施').fill('实际补货延后')
+    await page.getByLabel('生效时间（北京时间）').fill('2026-12-09T18:30')
+    await page.getByRole('button',{name:'提交更正措施'}).click()
+    await expect(review).toContainText('窗口始于措施生效前，不计入观察')
+    await expect(review).not.toContainText('¥1,600')
+    await expect(review).toContainText('生效后首个完整时段 · 2026/12/15')
+    await expect(page.getByText('晚高峰前核对招牌饭备货')).toBeVisible()
+  })
+}
 
 test('补齐后两期同时纳入 B 店', async ({ page }) => {
   await page.goto('/')
