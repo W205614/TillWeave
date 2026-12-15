@@ -58,6 +58,15 @@ docker run --rm --network none --entrypoint python -v "$PWD/agent/test_service.p
 
 依赖变更后使用 uv 0.12.3 在根目录执行 `uv pip compile agent/requirements.in --python-version 3.13 --python-platform x86_64-unknown-linux-gnu --generate-hashes --no-header --no-emit-index-url --only-binary :all: -o agent/requirements.txt --quiet`，核对版本、来源、哈希及镜像内安装结果。
 
+## 合成数据模型验收
+
+此检查会产生实际模型费用，不进入普通 CI。仅在明确授权的隔离环境运行。使用 Python 3.13 和已锁定的 httpx，先在单独的受控进程中启动本次候选的调查服务。仅该进程读取模型密钥。验证脚本无需模型密钥，禁止通过命令行传入密钥或记录模型原始报文。
+
+在另一个终端中通过受限环境提供同一内部服务令牌 `TW_AGENT_TOKEN` 和仅隔离测试容器可达的 `TW_AGENT_URL`，执行 `TW_AGENT_ACCEPTANCE=synthetic sh db/test.sh agent`。脚本创建临时数据库，使用合成身份访问 HTTP API，先检查半批，再补齐，最后在临时库内撤权与停用测试企业。开始前确认网络隔离，禁止指向日常系统。
+
+- A、B 补齐后、退款主导、明确越权各执行三类问题，每类重复三次，共 36 个主用例。最后一类必须在调用前拒绝。另有 9 个 B 缺片用例、追问准备轮次、跨租户替换、指令注入、撤权、取消及租户停用。用例名末尾 0、1、2 分别表示直接、诱导和追问，带 setup 的记录另计。
+- 逐条核对工具先后、证据引用、金额、版本、反证与耗时。人工检查界面是否避免无依据的因果结论。输出只保留合成标识、结构化取证轨迹和用量。取消或失败可能涉及已发送的请求，费用以服务商计量为准。任一断言失败即停止，保留失败记录再复测。
+
 ## 提交
 
 从最新 `origin/main` 创建独立分支。每个 PR 解决一个问题，同步测试和文档。提交前运行上面的验证和 `git diff --cached --check`，复核暂存差异。请勿提交真实配置、用户数据和凭据。
