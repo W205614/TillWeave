@@ -307,6 +307,7 @@ async function lateWindows(page, submit, last) {
     await expect(last).toContainText(batch+' · 修订',{timeout:12000})
     await expect(last).toContainText('发布完成')
   }
+  await expect(last).toContainText('门店 B · 来源 night · 2026-12-09 23:49:30–次日 00:00:00')
   const form = page.locator('.controls')
   await form.getByLabel('来源').fill('night')
   await form.getByLabel('门店').selectOption({label:'B 店'})
@@ -379,8 +380,9 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await ops.getByText('manifest.json',{exact:true}).click()
   expect(JSON.parse(await readFile(await (await template).path(),'utf8')).store).toBe('B')
   await ops.getByText('下载空白模板与填写说明').click()
-  async function submit(payload) {
+  async function submit(payload, inspect) {
     await ops.getByLabel('选择清单和分片').setInputFiles(payload)
+    if (inspect) await inspect(ops.getByRole('region',{name:'提交前核对'}))
     const sent = ops.waitForResponse(r => r.url().includes('/uploads/') && r.request().method()==='POST')
     await ops.getByRole('button',{name:'提交导入'}).click()
     expect((await sent).status()).toBe(202)
@@ -394,9 +396,22 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
     {name:'payment-1.csv',mimeType:'text/csv',buffer:Buffer.from((await readFile(payment,'utf8')).replace('2000','oops'))}
   ])
   await expect(last).toContainText('第 2 行',{timeout:12000})
-  await submit([manifest,payment,...other])
+  await submit([manifest,payment,...other],async preview => {
+    await expect(preview).toContainText('B · demo')
+    await expect(preview).toContainText('2026-12-08 18:00:00–20:00:00')
+    await expect(preview).toContainText('45 行 · 90,000 分')
+    await expect(preview).toContainText('未选择')
+    await ops.screenshot({path:'test-results/preview-390.png',fullPage:true})
+  })
   await expect(last).toContainText('当次缺片',{timeout:12000})
   await expect(last).toContainText('payment-2.csv')
+  await expect(ops.getByRole('region',{name:'提交前核对'})).toHaveCount(0)
+  await expect(last).not.toContainText('90,000')
+  await ops.context().grantPermissions(['clipboard-read','clipboard-write'])
+  await last.getByRole('button',{name:'复制查询条件'}).click()
+  await expect.poll(() => ops.evaluate(() => navigator.clipboard.readText())).toBe(
+    '门店 B · 来源 demo · 2026-12-08 18:00:00–20:00:00（北京时间）')
+  await ops.context().clearPermissions()
   await submit([manifest,join(root,'payment-2.csv'),join(root,'line-2.csv')])
   await expect(last).toContainText('发布完成',{timeout:12000})
   await submit([manifest,join(root,'line-2.csv'),join(root,'payment-2.csv')])

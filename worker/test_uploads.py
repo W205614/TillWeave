@@ -112,7 +112,10 @@ class Uploads(unittest.TestCase):
         lease = claim(self.conn)
         self.assertIsNone(claim(self.conn))
         self.assertEqual(execute(self.conn, lease), "waiting")
-        self.assertIn("payment-2.csv", self.result(job)["missing"])
+        waiting = self.result(job)
+        self.assertIn("payment-2.csv", waiting["missing"])
+        self.assertEqual([waiting[k] for k in ("store", "source", "start", "end")],
+                         ["B", "uploaded", "2026-12-08T18:00:00+08:00", "2026-12-08T20:00:00+08:00"])
         self.enqueue("uploaded")
         self.assertEqual(execute(self.conn, claim(self.conn)), "succeeded")
         with self.conn.transaction():

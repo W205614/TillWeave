@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { post, request, RequestError, type Scope } from './api'
 import { stamp } from './report'
+import { interval, preview, type WindowFields } from './uploadPreview'
 
 const { scope } = defineProps<{ scope: Scope }>()
 const emit = defineEmits<{ expired: [] }>()
@@ -20,7 +21,7 @@ const reasons: Record<string,string> = {
   'authorization or input changed':'授权或输入已变化，请核对范围后重试',
   'processing failure':'服务处理失败，请联系管理员'
 }
-type Outcome = { file?: string; row?: number; reason?: string; batch?: string; revision?: number
+type Outcome = Partial<WindowFields> & { file?: string; row?: number; reason?: string; batch?: string; revision?: number
   missing?: string[]; late?: boolean; delivery?: string; version?: string }
 type Job = { id: string; store: string; state: string; created: string; result: Outcome | null }
 type Ticket = { id: string; duplicate: boolean }
@@ -31,6 +32,9 @@ const more = ref(false)
 const page = ref(0)
 const input = ref<HTMLInputElement>()
 const sending = ref(false)
+const reading = ref(false)
+const summary = ref<Awaited<ReturnType<typeof preview>>>()
+const copyNote = ref<{id:string; text:string}>()
 const loading = ref(false)
 const message = ref('')
 const error = ref('')
@@ -87,7 +91,39 @@ async function refresh(next=page.value) {
   }
 }
 
+async function inspect() {
+  summary.value = undefined
+  error.value = message.value = ''
+  const files = Array.from(input.value?.files ?? [])
+  if (!files.length) return
+  reading.value = true
+  try {
+    summary.value = await preview(files)
+  } catch (e) {
+    error.value = e instanceof SyntaxError ? '清单不是有效 JSON' :
+      e instanceof Error ? e.message : '无法读取文件，请重新选择'
+  } finally {
+    reading.value = false
+  }
+}
+
+function conditions(result:Outcome) {
+  const {store,source,start,end} = result
+  if (!store || !source || !start || !end) return ''
+  return '门店 '+store+' · 来源 '+source+' · '+interval({store,source,start,end})+'（北京时间）'
+}
+
+async function copy(id:string, result:Outcome) {
+  try {
+    await navigator.clipboard.writeText(conditions(result))
+    copyNote.value = {id,text:'已复制'}
+  } catch {
+    copyNote.value = {id,text:'无法访问剪贴板，请手动复制上方条件'}
+  }
+}
+
 function switchStore() {
+  summary.value = copyNote.value = undefined
   jobs.value = []
   message.value = error.value = ''
   if (input.value) input.value.value = ''
@@ -96,7 +132,7 @@ function switchStore() {
 
 async function send() {
   const files = input.value?.files
-  if (!files?.length || !store.value || sending.value) return
+  if (!files?.length || !store.value || summary.value?.window.store!==store.value.code || sending.value) return
   error.value = message.value = ''
   const form = new FormData()
   for (const file of files) form.append('files',file)
@@ -106,6 +142,7 @@ async function send() {
     if (!mounted) return
     message.value = (ticket.duplicate ? '内容重复，已复用任务 ' : '已受理，请查看处理结果 ')+ticket.id
     if (input.value) input.value.value = ''
+    summary.value = undefined
     await refresh(0)
   } catch (e) {
     if (mounted) failed(e)
@@ -129,7 +166,7 @@ onUnmounted(() => {
     <template v-else>
       <form class="panel import" @submit.prevent="send">
         <label>导入门店
-          <select v-model="selected" :disabled="sending" @change="switchStore">
+          <select v-model="selected" :disabled="sending || reading" @change="switchStore">
             <option v-for="s in scope.stores" :key="s.id" :value="s.id">{{ s.name }} · {{ s.code }}</option>
           </select>
         </label>
@@ -140,10 +177,22 @@ onUnmounted(() => {
              :href="'data:text/plain;charset=utf-8,'+encodeURIComponent(content+'\n')">{{ name }}</a>
         </details>
         <label>选择清单和分片
-          <input type="file" multiple accept=".json,.csv" required ref="input" :disabled="sending">
+          <input type="file" multiple accept=".json,.csv" required ref="input" :disabled="sending || reading" @change="inspect">
         </label>
         <small>每次选择 manifest.json 和最多 8 个 UTF-8 CSV 文件。清单限 64 KiB，整批 CSV 共 16 MiB、10 万行。补传时沿用原清单。</small>
-        <button :disabled="sending">{{ sending ? '上传中…' : '提交导入' }}</button>
+        <p v-if="reading">正在核对本地文件…</p>
+        <div v-if="summary" class="preview" role="region" aria-label="提交前核对">
+          <b>{{ summary.window.store }} · {{ summary.window.source }}</b>
+          <div>{{ interval(summary.window) }}（北京时间）</div>
+          <p role="alert" v-if="summary.window.store!==store.code">清单门店与选择不符，请重新选择。</p>
+          <div v-for="part in summary.parts" :key="part.name" class="part">
+            <b>{{ part.name }}</b>
+            <span :class="{gap:part.actual!==part.control}">文件 {{ part.actual }}</span>
+            <span>清单 {{ part.control }}</span>
+          </div>
+          <small>仅核对本次选择，金额未入账。请使用源端独立控制数，提交后以服务端质检为准。</small>
+        </div>
+        <button :disabled="sending || summary?.window.store!==store.code">{{ sending ? '上传中…' : '提交导入' }}</button>
       </form>
       <p role="alert" v-if="error">{{ error }}</p>
       <p role="status" v-if="message">{{ message }}</p>
@@ -157,6 +206,11 @@ onUnmounted(() => {
         <template v-if="job.result">
           <div v-if="job.result.batch">{{ job.result.batch }} · 修订 {{ job.result.revision }}
             <span v-if="job.result.late" class="gap"> · 超过截止时间</span>
+          </div>
+          <div v-if="conditions(job.result)" class="handoff">
+            <div>{{ conditions(job.result) }}</div>
+            <button class="switch" @click="copy(job.id,job.result)">复制查询条件</button>
+            <small v-if="copyNote?.id===job.id" aria-live="polite">{{ copyNote.text }}</small>
           </div>
           <div v-if="job.result.missing?.length" class="gap">缺少 {{ job.result.missing.join('、') }}</div>
           <div v-if="job.result.reason" class="loss">
@@ -188,6 +242,12 @@ onUnmounted(() => {
 .import details { margin:8px 0 16px }
 .import a { display:inline-block; padding:10px 14px 10px 0; color:#403dcc }
 .import p,[role=status] { margin:6px 0; color:#403dcc }
+.preview { margin-top:14px; font-variant-numeric:tabular-nums }
+.preview small { display:block; margin-top:10px }
+.preview p[role=alert] { color:#ac332e }
+.part { display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px; padding:10px 0; border-bottom:1px solid #e2e5f0; font-size:14px }
+.handoff button { margin:8px 10px 0 0 }
+@media(max-width:980px) { .part { grid-template-columns:1fr } }
 article div { margin-top:8px }
 article details { margin-top:6px }
 </style>
