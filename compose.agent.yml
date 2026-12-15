@@ -1,0 +1,27 @@
+services:
+  api:
+    environment:
+      TW_AGENT_URL: http://agent:8000
+      TW_AGENT_TOKEN_FILE: /run/secrets/agent_token
+    secrets: [agent_token]
+
+  agent:
+    build: ./agent
+    environment:
+      TW_AGENT_TOKEN_FILE: /run/secrets/agent_token
+      OPENAI_API_KEY_FILE: /run/secrets/model_key
+    secrets: [agent_token, model_key]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; assert httpx.get('http://127.0.0.1:8000/health').json()['ready']"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+
+secrets:
+  agent_token:
+    environment: TW_AGENT_TOKEN
+  model_key:
+    file: ${TW_MODEL_KEY_FILE:?Set an external model key file}

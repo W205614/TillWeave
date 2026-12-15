@@ -1,0 +1,60 @@
+x-logs: &logs
+  driver: local
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  db:
+    logging: *logs
+    secrets: [db_api, db_worker]
+    volumes:
+      - ./db/init-application.sh:/docker-entrypoint-initdb.d/03-application.sh:ro
+
+  api:
+    build: ./api
+    logging: *logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+      TW_JDBC_URL: jdbc:postgresql://db/tillweave
+    secrets:
+      - source: db_api
+        target: TW_API_PASSWORD
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/api/csrf"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  worker:
+    build: ./worker
+    logging: *logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: db
+      PGDATABASE: tillweave
+      PGUSER: tw_worker
+    secrets: [db_worker]
+
+  web:
+    build: ./web
+    logging: *logs
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${TW_WEB_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/api/csrf"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+secrets:
+  db_api:
+    environment: TW_DB_API
+  db_worker:
+    environment: TW_DB_WORKER

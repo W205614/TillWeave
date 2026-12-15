@@ -58,6 +58,10 @@ docker run --rm --network none --entrypoint python -v "$PWD/agent/test_service.p
 
 依赖变更后使用 uv 0.12.3 在根目录执行 `uv pip compile agent/requirements.in --python-version 3.13 --python-platform x86_64-unknown-linux-gnu --generate-hashes --no-header --no-emit-index-url --only-binary :all: -o agent/requirements.txt --quiet`，核对版本、来源、哈希及镜像内安装结果。
 
+## 验证完整应用
+
+从根目录执行 `sh db/test-app.sh`。需要 Docker Compose v2.30+、Python 3.13、curl 和 OpenSSL。脚本构建运行镜像并在独立项目使用临时数据库，验证网页、API、数据库身份和独立停止调查服务。测试挂载无效的非机密文件代替模型配置，不发起外部模型请求。构建范围限制在各服务目录，禁止将本机配置或凭据放入这些目录。
+
 ## 合成数据模型验收
 
 此检查会产生实际模型费用，不进入普通 CI。仅在明确授权的隔离环境运行。使用 Python 3.13 和已锁定的 httpx，先在单独的受控进程中启动本次候选的调查服务。仅该进程读取模型密钥。验证脚本无需模型密钥，禁止通过命令行传入密钥或记录模型原始报文。
