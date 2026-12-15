@@ -26,7 +26,7 @@ const peak = computed(() => result.value?.segments.reduce(
   (max,s) => Math.max(max,Number(s.current),Number(s.baseline)),1) ?? 1)
 const entries = shallowRef<Page>()
 const segment = shallowRef<Segment>()
-const labels = { line: '商品行', payment: '全店支付', refund: '全店退款', inventory: '库存变动' }
+const labels = { line: '商品行', payment: '全店支付', refund: '全店退款', inventory: '库存时点' }
 type Kind = keyof typeof labels
 const kind = ref<Kind>('payment')
 const prior = ref(false)
@@ -168,6 +168,7 @@ onUnmounted(() => pending?.abort())
             <strong v-if="segment">{{ time(segment.start) }}–{{ time(segment.end) }}</strong>
             <button v-if="segment" @click="load(kind,prior)">全时段</button>
           </div>
+          <small v-if="kind==='inventory'">仅列出记录时点的可用库存，单次为零无法证明持续缺货。</small>
           <div aria-live="polite">
             <template v-if="entries">
               <p v-if="!entries.events.length">此范围没有关联记录</p>

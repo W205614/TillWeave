@@ -51,18 +51,19 @@ if sh ops/database.sh restore "$dir"; then
 fi
 if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
     cp -r /db /tmp/fault
-    echo "SELECT 1/0;" >> /tmp/fault/migrations/022_inquiry_run.sql
+    echo "SELECT 1/0;" >> /tmp/fault/migrations/025_continuous_inventory.sql
     PGPASSWORD=$(cat /run/secrets/db_migrate)
     export PGPASSWORD
     sh /tmp/fault/migrate.sh'; then
     echo 'Injected failure did not stop migration' >&2
     exit 1
 fi
-test "$(sql "select max(version),to_regclass('tw.inquiry_run') is null from tw.migration")" = '21|t'
+test "$(sql "select max(version),to_regclass('tw.continuous_inventory') is null from tw.migration")" = '21|t'
 test "$before" = "$(check_data)"
 compose run --rm -T --no-deps migrate
 test "$(sql 'select max(version) from tw.migration')" = "$(ls db/migrations/*.sql | wc -l | tr -d ' ')"
 test "$before" = "$(check_data)"
+test "$(sql "select count(*) from tw.continuous_inventory")" = 0
 test "$(sql "set role tw_api; select count(*) from tw.metric_version")" = 0
 test "$(sql "set role tw_api; set tw.tenant_id='a0000000-0000-0000-0000-000000000001';
     select m.result->>'net_fen' from tw.metric_version m join tw.store s using(tenant_id,store_id)

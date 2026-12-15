@@ -39,6 +39,27 @@ class Storage(unittest.TestCase):
             return self.conn.execute(psycopg.sql.SQL("SELECT count(*) FROM tw.{}")
                                      .format(psycopg.sql.Identifier(table))).fetchone()[0]
 
+    def test_only_new_trusted_inventory_is_certified(self):
+        raw, files = load(self.root / "first/A-2026-12-08")
+        ordinary = raw.replace(b'"demo"', b'"ordinary"')
+        receive(self.conn, FIRST, {"A"}, ordinary, files)
+        receive(self.conn, FIRST, {"A"}, ordinary, files, continuous_inventory=True)
+        incomplete = {name: content for name, content in files.items() if name != "inventory-1.csv"}
+        receive(self.conn, FIRST, {"A"}, raw.replace(b'"demo"', b'"incomplete"'), incomplete,
+                continuous_inventory=True)
+        self.assertEqual(self.count(FIRST, "continuous_inventory"), 0)
+        fixture = raw.replace(b'"demo"', b'"fixture"')
+        receipt = receive(self.conn, FIRST, {"A"}, fixture, files, continuous_inventory=True)
+        receive(self.conn, FIRST, {"A"}, fixture, files)
+        self.assertEqual(self.count(FIRST, "continuous_inventory"), 1)
+        self.assertEqual(self.count(SECOND, "continuous_inventory"), 0)
+        with self.assertRaises(psycopg.errors.ForeignKeyViolation), self.conn.transaction():
+            scope(self.conn, SECOND)
+            self.conn.execute("INSERT INTO tw.continuous_inventory VALUES (%s,%s)", (SECOND,receipt.delivery_id))
+        with self.assertRaises(psycopg.errors.InsufficientPrivilege), psycopg.connect(user="tw_api") as db:
+            scope(db, FIRST)
+            db.execute("INSERT INTO tw.continuous_inventory VALUES (%s,%s)", (FIRST,receipt.delivery_id))
+
     def test_partial_and_concurrent_replay(self):
         manifest, files = load(self.root / "first/B-2026-12-08")
         supplement = {name: files.pop(name) for name in ("payment-2.csv", "line-2.csv")}
