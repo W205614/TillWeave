@@ -48,6 +48,29 @@ class Publication(unittest.TestCase):
             scope(api, tenant)
             return api.execute(sql, params).fetchall()
 
+    def test_enterprise_rule_at_window_start(self):
+        with psycopg.connect(user="tw_api") as api:
+            scope(api, SECOND)
+            api.execute("""
+                INSERT INTO tw.decline_rule(tenant_id,effective_on,drop_bps,min_orders) VALUES
+                  (tw.current_tenant(),'2026-12-08',3000,100),
+                  (tw.current_tenant(),'2026-12-09',3500,100)
+            """)
+        delivery(self.root / "rules", "A", -7, 100)
+        delivery(self.root / "rules", "A", 0, 70)
+        windows = []
+        for day in ("01", "08"):
+            raw, files = load(self.root / f"rules/A-2026-12-{day}")
+            data = dict(json.loads(raw), source="threshold")
+            receipt = receive(self.conn, SECOND, {"A"}, json.dumps(data).encode(), files)
+            post(self.conn, SECOND, {"A"}, receipt.delivery_id)
+            windows.append(Window("A", data["source"], datetime.fromisoformat(data["start"]),
+                                  datetime.fromisoformat(data["end"])))
+        publish(self.conn, SECOND, calculate(self.conn, SECOND, windows))
+        sql = "SELECT effective_on::text,conclusion FROM tw.latest_decline WHERE source='threshold'"
+        self.assertEqual(self.query(sql, (), SECOND), [("2026-12-08", "active")])
+        self.assertEqual(self.query(sql, (), FIRST), [])
+
     def test_decline_boundaries(self):
         base = {"orders": 30, "net_fen": 100000, "exclusions": []}
         current = {"net_fen": 80000, "exclusions": []}

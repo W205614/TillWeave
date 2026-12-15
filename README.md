@@ -64,6 +64,10 @@ Worker 在发布指标的同一事务内检查本期和受影响的下周窗口�
 
 升级先应用迁移 016，再切换 Worker。已有 v3 数据可在受控 Worker 环境用 `python -m worker.backfill <企业UUID> <门店编码>` 逐店补评，重复执行安全。已过期窗口须先重算两期。
 
+管理员可通过成员分配的 `canConfigureRules: true` 单独授权 DATA 管理本企业全部门店的净销售下降门槛，默认关闭。先应用迁移 017，更新 Worker 后再开放配置入口。登录后在“告警规则”查看和安排新版本，按北京时间营业日生效。只能追加至今天、最新规则和最后已发布营业日之后，旧规则和审计记录保留。
+
+`GET /api/companies/{company}/decline-rules` 返回 today、最早可用日期 earliest 及按生效日倒序的 rules。向同一路径 POST 带 CSRF 的表单，传最新规则 UUID previous、生效日 effectiveOn（YYYY-MM-DD）、降幅 dropBps（整数 1–10000，2000 代表 20%）和正整数 minOrders。成功 201 返回新列表，版本或日期冲突返回 409，须刷新后核对。
+
 ## 窗口指标
 
 在经营总览点击“指标中心”，可按名称、来源、公式或维度查找指标，展开查看单位、时区、分母和适用条件。关闭说明后仍保留原查询。接口 `GET /api/companies/{company}/metrics` 使用和经营总览相同的成员权限及口径版本。

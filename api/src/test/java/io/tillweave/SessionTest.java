@@ -69,6 +69,44 @@ class SessionTest {
     }
 
     @Test
+    void scheduleRequiresExplicitGrantAndLatestRule() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String company = "a0000000-0000-0000-0000-000000000001";
+        String path = "companies/"+company+"/decline-rules";
+        var json = new JsonMapper();
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var add = db.prepareStatement("insert into tw.account(login,password_hash) values ('planner',?)");
+             var seed = db.createStatement()) {
+            add.setString(1,encoder.encode(password));
+            add.executeUpdate();
+            seed.executeUpdate("""
+                insert into tw.member(tenant_id,account_id,role,can_configure_rules)
+                select tenant_id,account_id,'DATA',true from tw.tenant cross join tw.account
+                where login='planner' and name='甲企业'
+                """);
+            assertEquals(204,send("login","username=planner&password="+password,csrf()).statusCode());
+            var context = json.readTree(send("session/companies/"+company,"",csrf()).body());
+            assertTrue(context.get("canConfigureRules").asBoolean());
+            assertFalse(context.get("canImport").asBoolean());
+            var schedule = json.readTree(send(path,null,null).body());
+            var rule = schedule.get("rules").get(0);
+            assertEquals(2000,rule.get("dropBps").asInt());
+            String form = "previous="+rule.get("id").asString()+"&minOrders=25&dropBps=1550&effectiveOn=";
+            String change = form+schedule.get("earliest").asString();
+            assertEquals(409,send(path,form+"2026-12-08",csrf()).statusCode());
+            assertEquals(400,send(path,change.replace("1550&","0&"),csrf()).statusCode());
+            assertEquals(403,send(path,change,null).statusCode());
+            var created = send(path,change,csrf());
+            assertEquals(201,created.statusCode(),created.body());
+            assertEquals(1550,json.readTree(created.body()).get("rules").get(0).get("dropBps").asInt());
+            assertEquals(409,send(path,change,csrf()).statusCode());
+            assertEquals(403,send(path.replace(company,UUID.randomUUID().toString()),null,null).statusCode());
+            seed.executeUpdate("update tw.member set can_configure_rules=false where role='DATA'");
+            assertEquals(403,send(path,change,csrf()).statusCode());
+        }
+    }
+
+    @Test
     void uploadWithinCurrentGrant() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
         String company = "a0000000-0000-0000-0000-000000000001";
@@ -90,6 +128,8 @@ class SessionTest {
             assertEquals(204,send("login","username=upload&password="+password,csrf()).statusCode());
             var context = json.readTree(send("session/companies/"+company,"",csrf()).body());
             assertTrue(context.get("canImport").asBoolean());
+            assertFalse(context.get("canConfigureRules").asBoolean());
+            assertEquals(403,send("companies/"+company+"/decline-rules",null,null).statusCode());
             assertFalse(context.get("canRecompute").asBoolean());
             assertEquals(403,send("companies/"+company+"/metrics",null,null).statusCode());
             String store = context.get("stores").get(0).get("id").asString();

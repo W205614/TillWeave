@@ -118,6 +118,24 @@ for (const width of [1440,390]) {
   })
 }
 
+test('规则管理员可安排新版本并保留当前门槛', async ({ page }) => {
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/')
+  await page.getByLabel('账号').fill('planner')
+  await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
+  await page.getByRole('button',{name:'登录'}).click()
+  await page.getByRole('button',{name:'甲企业'}).click()
+  await expect(page.getByText('当前',{exact:true})).toBeVisible()
+  await expect(page.getByText('窗口重算')).toHaveCount(0)
+  await page.getByLabel('下降幅度下限').fill('15.58')
+  await page.getByRole('button',{name:'保存生效安排'}).click()
+  await expect(page.getByRole('status')).toContainText('已安排新规则')
+  await page.getByRole('button',{name:'刷新规则'}).click()
+  await expect(page.getByText(/下降 ≥ 15.58%/)).toContainText('待生效')
+  await expect(page.getByText(/下降 ≥ 20%/)).toContainText('当前')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
 test('真实补传期间旧总览导出保持原版本', async ({ page, browser }, info) => {
   test.setTimeout(60000)
   const files = info.outputPath('fixture')

@@ -31,12 +31,13 @@ class MemberAdmin {
 
     enum Role { HQ, REGION, ANALYST, MANAGER, DATA, AUDITOR }
     record Assignment(Role role, Set<UUID> regions, Set<UUID> stores, Boolean canExport,
-                      Boolean canRecompute, Boolean canImport) {
+                      Boolean canRecompute, Boolean canImport, Boolean canConfigureRules) {
         Assignment {
             if (role == null || regions == null || stores == null ||
                 regions.contains(null) || stores.contains(null) ||
                 (Boolean.TRUE.equals(canExport) && (role == Role.DATA || role == Role.AUDITOR)) ||
-                ((Boolean.TRUE.equals(canRecompute) || Boolean.TRUE.equals(canImport)) && role != Role.DATA) ||
+                ((Boolean.TRUE.equals(canRecompute) || Boolean.TRUE.equals(canImport) ||
+                  Boolean.TRUE.equals(canConfigureRules)) && role != Role.DATA) ||
                 (role == Role.MANAGER && (!regions.isEmpty() || stores.isEmpty())) ||
                 (role == Role.REGION && (regions.isEmpty() || !stores.isEmpty()))) {
                 throw new IllegalArgumentException("Invalid grant");
@@ -72,10 +73,11 @@ class MemberAdmin {
                         .query(UUID.class).optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
                 var assignment = request.assignment();
                 db.sql("""
-                    insert into tw.member(tenant_id,account_id,role,can_export,can_recompute,can_import)
-                    values(tw.current_tenant(),?,?,?,?,?)
+                    insert into tw.member(tenant_id,account_id,role,can_export,can_recompute,can_import,can_configure_rules)
+                    values(tw.current_tenant(),?,?,?,?,?,?)
                     """).params(member,assignment.role().name(),Boolean.TRUE.equals(assignment.canExport()),
-                        Boolean.TRUE.equals(assignment.canRecompute()),Boolean.TRUE.equals(assignment.canImport())).update();
+                        Boolean.TRUE.equals(assignment.canRecompute()),Boolean.TRUE.equals(assignment.canImport()),
+                        Boolean.TRUE.equals(assignment.canConfigureRules())).update();
                 grant(member,request.assignment());
                 access.audit(actor.id(),"MEMBER_ENROLLED",member);
                 return Map.of("accountId",member);
@@ -107,16 +109,17 @@ class MemberAdmin {
             }
             int changed = assignment == null
                 ? db.sql("""
-                    update tw.member set active=false,can_export=false,can_recompute=false,can_import=false
+                    update tw.member set active=false,can_export=false,can_recompute=false,can_import=false,can_configure_rules=false
                     where account_id=? and role<>'ADMIN'
                     """)
                     .param(member).update()
                 : db.sql("""
-                    update tw.member set active=true,role=?,can_export=?,can_recompute=?,can_import=?
+                    update tw.member set active=true,role=?,can_export=?,can_recompute=?,can_import=?,can_configure_rules=?
                     where account_id=? and role<>'ADMIN'
                     """)
                     .params(assignment.role().name(),Boolean.TRUE.equals(assignment.canExport()),
-                        Boolean.TRUE.equals(assignment.canRecompute()),Boolean.TRUE.equals(assignment.canImport()),member).update();
+                        Boolean.TRUE.equals(assignment.canRecompute()),Boolean.TRUE.equals(assignment.canImport()),
+                        Boolean.TRUE.equals(assignment.canConfigureRules()),member).update();
             if (changed == 0) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND);
             }
