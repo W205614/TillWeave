@@ -271,4 +271,4 @@ docker compose stop
 
 仅在迁移退出码为 0 时继续。若失败，请检查迁移输出和数据库日志，保留原卷。更改环境变量不会更改已有库的密码。此配置仅启动开发数据库，未启用业务角色的网络认证。
 
-参见[贡献说明](CONTRIBUTING.md)、[安全政策](SECURITY.md)与 [MIT 许可](LICENSE)。
+参见[贡献说明](CONTRIBUTING.md)、[安全政策](SECURITY.md)、[第三方组件说明](THIRD_PARTY_NOTICES.md)与 [MIT 许可](LICENSE)。
