@@ -11,6 +11,7 @@ const states: Record<string,string> = {
   rejected:'质检未通过', failed:'处理失败'
 }
 const reasons: Record<string,string> = {
+  'window not ended':'受理时段尚未结束，请在结束后重新导出并提交',
   'header':'列名或顺序不正确', 'amount mismatch':'金额与清单不符', 'row count':'行数不符',
   'amount_fen':'金额必须按整数分填写', 'unknown SKU':'商品编码不存在',
   'store not authorized':'清单与所选门店不符', 'unlisted file':'文件未在清单内声明',
@@ -134,7 +135,7 @@ onUnmounted(() => {
         </label>
         <details>
           <summary>下载空白模板与填写说明</summary>
-          <p>修改批次号、来源、修订号和北京时间窗口。文件名须与清单一致，填写行数及金额合计（分）。零笔也要提交仅含表头的文件。未接入的库存请从清单移除。</p>
+          <p>时段结束后再导出终稿。修改批次号、来源、修订号和北京时间窗口。文件名须与清单一致，填写行数及金额合计（分）。零笔也要提交仅含表头的文件。未接入的库存请从清单移除。</p>
           <a v-for="(content,name) in templates" :key="name" :download="name"
              :href="'data:text/plain;charset=utf-8,'+encodeURIComponent(content+'\n')">{{ name }}</a>
         </details>

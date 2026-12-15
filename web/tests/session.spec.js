@@ -325,11 +325,14 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
     await ops.getByRole('button',{name:'提交导入'}).click()
     expect((await sent).status()).toBe(202)
   }
+  const last = ops.locator('article').first()
+  const future = (await readFile(manifest,'utf8')).replaceAll('2026-12-08','2099-12-08')
+  await submit([{name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(future)}])
+  await expect(last).toContainText('结束后重新导出并提交',{timeout:12000})
   await submit([
     {name:'manifest.json',mimeType:'application/json',buffer:await readFile(manifest)},
     {name:'payment-1.csv',mimeType:'text/csv',buffer:Buffer.from((await readFile(payment,'utf8')).replace('2000','oops'))}
   ])
-  const last = ops.locator('article').first()
   await expect(last).toContainText('第 2 行',{timeout:12000})
   await submit([manifest,payment,...other])
   await expect(last).toContainText('当次缺片',{timeout:12000})
@@ -338,7 +341,7 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await expect(last).toContainText('发布完成',{timeout:12000})
   await submit([manifest,join(root,'line-2.csv'),join(root,'payment-2.csv')])
   await expect(ops.getByRole('status')).toContainText('内容重复')
-  await expect(ops.locator('article')).toHaveCount(3)
+  await expect(ops.locator('article')).toHaveCount(4)
   expect(await ops.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await ops.screenshot({path:'test-results/uploads-390.png',fullPage:true})
   await ops.close()
@@ -358,6 +361,7 @@ for (const stage of ['次日','下周']) {
   test('推进复盘'+stage, async ({page}) => {
     await page.setViewportSize({width:390,height:844})
     await enter(page,'captain')
+    await expect(page.locator('.summary')).toContainText(stage==='次日' ? '2026-12-09' : '2026-12-15')
     await page.getByRole('button',{ name:'筛选' }).click()
     await page.getByLabel('营业日',{exact:true}).fill('2026-12-08')
     await page.getByRole('button',{name:'查询',exact:true}).click()

@@ -21,7 +21,7 @@ def claim(conn):
 def authorize(conn, lease):
     scope(conn, lease.tenant)
     request = conn.execute("""
-        SELECT s.code,tw.may_process(u.requested_by,u.store_id,'import'),u.digest
+        SELECT s.code,tw.may_process(u.requested_by,u.store_id,'import'),u.digest,u.created_at
         FROM tw.upload u JOIN tw.store s USING(tenant_id,store_id)
         WHERE u.upload_id=%s AND u.state='running' AND u.attempt_id=%s
           AND u.lease_until>clock_timestamp()
@@ -30,7 +30,7 @@ def authorize(conn, lease):
         raise LeaseLost()
     if not request[1]:
         raise PermissionError("import permission revoked")
-    return request[0], request[2]
+    return request[0], request[2], request[3]
 
 
 def finish(conn, lease, state, outcome):
@@ -46,7 +46,7 @@ def finish(conn, lease, state, outcome):
 
 def read(conn, lease):
     with conn.transaction():
-        shop, digest = authorize(conn, lease)
+        shop, digest, accepted_at = authorize(conn, lease)
         rows = conn.execute("""
             SELECT filename,content,digest FROM tw.upload_file WHERE upload_id=%s
         """, (lease.job,)).fetchall()
@@ -60,16 +60,18 @@ def read(conn, lease):
         files[name] = content
     if "manifest.json" not in files or checksum.hexdigest() != digest:
         raise QualityError("manifest.json", 0, "digest mismatch")
-    return validate(files.pop("manifest.json"), files, {shop})
+    return validate(files.pop("manifest.json"), files, {shop}), accepted_at
 
 
 def process(conn, lease):
-    batch = read(conn, lease)
+    batch, accepted_at = read(conn, lease)
     data = batch.manifest
+    if accepted_at < datetime.fromisoformat(data["end"]):
+        raise QualityError("manifest.json", 0, "window not ended")
     store = data["store"]
     with conn.transaction():
         authorize(conn, lease)
-        receipt = save(conn, batch)
+        receipt = save(conn, batch, accepted_at)
         if not receipt.missing:
             post(conn, lease.tenant, {store}, receipt.delivery_id)
         # Do not commit an expired attempt's staged facts.

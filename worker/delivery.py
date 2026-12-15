@@ -24,7 +24,8 @@ def receive(conn, tenant: UUID, stores: set[str], manifest: bytes, uploads: dict
         batch = validate(manifest, uploads, stores)
         with conn.transaction():
             scope(conn, tenant)
-            return save(conn, batch)
+            accepted_at, = conn.execute("SELECT clock_timestamp()").fetchone()
+            return save(conn, batch, accepted_at)
     except QualityError as error:
         with conn.transaction():
             scope(conn, tenant)
@@ -36,16 +37,16 @@ def receive(conn, tenant: UUID, stores: set[str], manifest: bytes, uploads: dict
         raise
 
 
-def save(conn, batch: Batch):
+def save(conn, batch: Batch, accepted_at):
     data = batch.manifest
     store, = conn.execute("SELECT tw.lock_active_store(%s)", (data["store"],)).fetchone()
     if store is None:
         raise QualityError("manifest.json", 0, "inactive or unknown store")
     key = (store, data["source"], data["batch"], data["revision"])
     conn.execute("""
-        INSERT INTO tw.delivery(tenant_id,store_id,source,batch,revision,digest,manifest)
-        VALUES (tw.current_tenant(),%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
-    """, (*key, batch.digest, Jsonb(data)))
+        INSERT INTO tw.delivery(tenant_id,store_id,source,batch,revision,digest,manifest,received_at)
+        VALUES (tw.current_tenant(),%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
+    """, (*key, batch.digest, Jsonb(data), accepted_at))
     delivery_id, digest = conn.execute("""
         SELECT delivery_id, digest FROM tw.delivery
         WHERE store_id=%s AND source=%s AND batch=%s AND revision=%s
@@ -64,12 +65,12 @@ def save(conn, batch: Batch):
                 raise QualityError(name, 0, "content conflict")
             continue
         conn.execute("""
-            INSERT INTO tw.delivery_part(tenant_id,delivery_id,filename,digest,content)
-            VALUES (tw.current_tenant(),%s,%s,%s,%s)
-        """, (delivery_id, name, part.digest, part.content))
+            INSERT INTO tw.delivery_part(tenant_id,delivery_id,filename,digest,content,received_at)
+            VALUES (tw.current_tenant(),%s,%s,%s,%s,%s)
+        """, (delivery_id, name, part.digest, part.content, accepted_at))
     missing = tuple(name for name in batch.missing if name not in saved)
     late, = conn.execute("""
-        SELECT (CASE WHEN %s THEN clock_timestamp() ELSE max(received_at) END)
+        SELECT (CASE WHEN %s THEN %s ELSE max(received_at) END)
                > %s::timestamptz FROM tw.delivery_part WHERE delivery_id=%s
-    """, (bool(missing), data["deadline"], delivery_id)).fetchone()
+    """, (bool(missing), accepted_at, data["deadline"], delivery_id)).fetchone()
     return Receipt(delivery_id, missing, late)
