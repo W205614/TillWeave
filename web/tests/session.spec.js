@@ -281,6 +281,15 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await page.getByRole('button', { name:'登录' }).click()
   await page.getByRole('button', { name:'甲企业' }).click()
   await expect(page.getByText('可比门店 1/2')).toBeVisible()
+  const inquiry = await page.evaluate(async () => {
+    const base = '/api/companies/a0000000-0000-0000-0000-000000000001/'
+    const {trace,rows} = await (await fetch(base+'overview')).json()
+    const {token} = await (await fetch('/api/csrf')).json()
+    return (await fetch(base+'inquiries',{method:'POST',
+      headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},
+      body:JSON.stringify({trace,store:rows.find(r=>r.store.code==='B').store.id})})).json()
+  })
+  expect(inquiry.state).toBe('gap')
   const ops = await browser.newPage({ viewport:{width:390,height:844} })
   await ops.goto('/')
   await ops.getByLabel('账号').fill('uploader')
@@ -316,6 +325,9 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   expect(await ops.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await ops.screenshot({path:'test-results/uploads-390.png',fullPage:true})
   await ops.close()
+  const stale = await page.evaluate(async id =>
+    (await fetch('/api/companies/a0000000-0000-0000-0000-000000000001/inquiries/'+id)).json(),inquiry.id)
+  expect(stale.state).toBe('expired')
   const before = page.waitForEvent('download')
   await page.getByRole('button',{name:'导出 CSV'}).click()
   expect(await readFile(await (await before).path(),'utf8')).toContain('1/2,1400.00,140.00,1260.00')

@@ -25,12 +25,14 @@ class Overview {
     private final TenantAccess access;
     private final JsonMapper json;
     private final Exports.Snapshots snapshots;
+    private final InquiryFrames frames;
 
-    Overview(JdbcClient db, TenantAccess access, JsonMapper json, Exports.Snapshots snapshots) {
+    Overview(JdbcClient db, TenantAccess access, JsonMapper json, Exports.Snapshots snapshots, InquiryFrames frames) {
         this.db = db;
         this.access = access;
         this.json = json;
         this.snapshots = snapshots;
+        this.frames = frames;
     }
 
     record Amounts(String paid, String refund, String net, long orders, String ticket) {
@@ -196,6 +198,7 @@ class Overview {
             percent==null ? null : percent.toPlainString(),
             a==null ? List.of() : trend(now), b==null ? List.of() : trend(then),
             actor.canExport() && !rows.isEmpty() && !overLimit,overLimit);
+        frames.capture(company,actor.id(),report);
         if (report.canExport()) snapshots.save(company,actor.id(),report);
         return report;
     }

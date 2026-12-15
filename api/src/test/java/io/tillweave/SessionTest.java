@@ -551,6 +551,26 @@ class SessionTest {
             assertEquals("1960.00",data.get("baseline").get("net").asString());
             assertEquals(2,data.get("rows").size());
             assertEquals(1,data.get("rows").get(1).get("current").get("received").asInt());
+            String inquiries = "companies/"+first+"/inquiries";
+            String open = """
+                {"trace":"%s","store":"%s"}
+                """.formatted(data.get("trace").asString(),a.get(0).get("id").asString());
+            assertEquals(403,send(inquiries,open,null).statusCode());
+            var created = send(inquiries,open,csrf());
+            assertEquals(201,created.statusCode(),created.body());
+            var query = json.readTree(created.body());
+            assertEquals("ready",query.get("state").asString());
+            String id = query.get("id").asString();
+            String saved = inquiries+"/"+id;
+            assertEquals(query,json.readTree(send(saved,null,null).body()));
+            String follow = open.replace("{","{\"previous\":\""+id+"\",");
+            assertEquals(201,send(inquiries,follow,csrf()).statusCode());
+            var storeA = a.get(0).get("id").asString();
+            var storeB = a.get(1).get("id").asString();
+            assertEquals(409,send(inquiries,follow.replace(storeA,storeB),csrf()).statusCode());
+            var gap = json.readTree(send(inquiries,open.replace(storeA,storeB),csrf()).body());
+            assertEquals("gap",gap.get("state").asString());
+            assertEquals(404,send(inquiries,open.replace(storeA,UUID.randomUUID().toString()),csrf()).statusCode());
             var shop = data.get("rows").get(0);
             assertTrue(data.get("rows").get(1).get("alert").isNull());
             assertEquals("active",shop.get("alert").get("conclusion").asString());
@@ -601,6 +621,9 @@ class SessionTest {
             assertEquals(403, send(route+UUID.randomUUID(),"",csrf()).statusCode());
             assertEquals(200, send(scope,null,null).statusCode());
             var b = json.readTree(send(route+second,"",csrf()).body()).get("stores");
+            assertEquals(403,send(saved,null,null).statusCode());
+            assertEquals(404,send(saved.replace(first,second),null,null).statusCode());
+            assertEquals(404,send(inquiries.replace(first,second),open,csrf()).statusCode());
             assertEquals(403,send(history,null,null).statusCode());
             assertEquals(404,send(history.replace(first,second),null,null).statusCode());
             assertEquals(1, b.size());

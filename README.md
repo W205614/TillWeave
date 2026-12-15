@@ -101,6 +101,12 @@ Worker 在发布指标的同一事务内检查本期和受影响的下周窗口�
 
 `GET /api/companies/{company}/declines/{alert}/review?version=3&revision=1` 中 version 为当前人工版本，revision 为当前告警证据修订号。响应包含生效时间、处理时证据修订号、次日 nextDay、下周 nextWeek 和首个完整窗口 firstComplete。冲突返回 409，未处理或超出范围的对象返回 404。
 
+## 调查范围
+
+迁移 021 保存调查范围。对 `/api/companies/{company}/inquiries` POST 带 CSRF 的 JSON，传当前会话最近五次总览之一的 trace，可选该报告内的 store UUID 和上一轮 previous 调查编号。省略 store 仅使用原报告范围。服务端绑定成员、窗口、口径及两期版本。追问须保持范围和版本不变。
+
+创建成功返回 201。GET 同一路径加 `/{id}` 可按当前权限重新核对本人调查。`ready` 表示各店两期可比，`gap` 只返回覆盖情况和已知金额，`expired` 表示输入或版本已变化，旧数据仅供核对。越权或无效快照返回 403 或 404，创建时过期或追问切换范围返回 409。此步骤不调用模型。
+
 ## 窗口指标
 
 在经营总览点击“指标中心”，可按名称、来源、公式或维度查找指标，展开查看单位、时区、分母和适用条件。关闭说明后仍保留原查询。接口 `GET /api/companies/{company}/metrics` 使用和经营总览相同的成员权限及口径版本。
