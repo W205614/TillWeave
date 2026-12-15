@@ -57,6 +57,12 @@ publish_demo() {
 }
 if [ "$mode" = web ] || [ "$mode" = api ]; then
     publish_demo partial
+    if [ "$requested" != agent ]; then
+        docker run --rm --network "container:$db" \
+            -v "$source_dir/../worker:/app/worker:ro" -v "$source_dir/test/daily.py:/app/daily.py:ro" \
+            -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
+            --entrypoint python "$worker" -m daily
+    fi
 fi
 if [ "$mode" = worker ]; then
     docker run --rm --network "container:$db" \

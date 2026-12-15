@@ -1,6 +1,8 @@
 \set ON_ERROR_STOP on
 \getenv test_password TW_BROWSER_PASS
 CREATE EXTENSION pgcrypto WITH SCHEMA public;
+UPDATE tw.account SET password_hash=public.crypt(:'test_password',public.gen_salt('bf',10))
+WHERE login='daily_reader';
 INSERT INTO tw.account(login,password_hash) VALUES ('viewer',public.crypt(:'test_password',public.gen_salt('bf',10)));
 INSERT INTO tw.member(tenant_id,account_id,role,can_export)
 SELECT tenant_id,account_id,'HQ',name='甲企业' FROM tw.tenant CROSS JOIN tw.account

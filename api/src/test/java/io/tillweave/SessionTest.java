@@ -606,6 +606,54 @@ class SessionTest {
     }
 
     @Test
+    void dailyCoverage() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String company = "d0000000-0000-0000-0000-000000000030";
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var seed = db.prepareStatement("update tw.account set password_hash=? where login='daily_reader'")) {
+            seed.setString(1,encoder.encode(password));
+            assertEquals(1,seed.executeUpdate());
+            assertEquals(204,send("login","username=daily_reader&password="+password,csrf()).statusCode());
+            var json = new JsonMapper();
+            var scope = json.readTree(send("session/companies/"+company,"",csrf()).body());
+            var ids = new java.util.HashMap<String,String>();
+            for (var shop : scope.get("stores")) ids.put(shop.get("code").asString(),shop.get("id").asString());
+            String daily = "companies/"+company+"/overview/daily?day=2026-12-08&store=";
+            var full = json.readTree(send(daily+ids.get("D1"),null,null).body());
+            assertEquals("COMPLETE",full.get("status").asString());
+            assertEquals("1650.00",full.get("net").asString());
+            assertEquals("1800.00",full.get("paid").asString());
+            assertEquals("150.00",full.get("refund").asString());
+            assertEquals("cashier",full.get("source").asString());
+            assertEquals(1,full.get("sourceVersion").asInt());
+            assertEquals(2,full.get("windows").size());
+            assertEquals(2,full.get("covered").size());
+            assertEquals(0,full.get("gaps").size());
+            var incomplete = java.util.Map.of("D2","PARTIAL","D3","OVERLAP","D4","OUTSIDE","D5","CLOSED",
+                "D6","CLOSED_CONFLICT","D7","NO_SOURCE","D8","UNRECONCILED");
+            for (var entry : incomplete.entrySet()) {
+                var row = json.readTree(send(daily+ids.get(entry.getKey()),null,null).body());
+                assertEquals(entry.getValue(),row.get("status").asString(),entry.getKey());
+                assertTrue(row.get("net").isNull());
+                assertTrue(row.get("paid").isNull());
+                assertTrue(row.get("refund").isNull());
+            }
+            assertEquals("-5.00",json.readTree(send(daily+ids.get("D9"),null,null).body()).get("net").asString());
+            assertEquals("0.00",json.readTree(send(daily+ids.get("D10"),null,null).body()).get("net").asString());
+            assertEquals("NO_CALENDAR",json.readTree(send(daily.replace("-08","-07")+ids.get("D1"),null,null)
+                .body()).get("status").asString());
+            try (var change = db.prepareStatement("""
+                insert into tw.store_calendar
+                select tenant_id,store_id,business_date,2,region_id,shift_hours from tw.store_calendar where store_id=?
+                """)) {
+                change.setObject(1,UUID.fromString(ids.get("D1")));
+                assertEquals(1,change.executeUpdate());
+            }
+            assertEquals("STALE",json.readTree(send(daily+ids.get("D1"),null,null).body()).get("status").asString());
+        }
+    }
+
+    @Test
     void organization() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
         String company = "a0000000-0000-0000-0000-000000000001";
@@ -666,6 +714,8 @@ class SessionTest {
             assertEquals(0,before.get("windows").asInt());
             assertTrue(before.get("calendarRevision").isNull());
             assertFalse(before.get("viewer").asBoolean());
+            assertEquals(403,send("companies/"+company+"/overview/daily?day=2026-12-08&store="
+                +json.readTree(created.body()).get("storeId").asString(),null,null).statusCode());
             String sources = store+"/primary-sources";
             var emptySources = send(sources,null,null);
             assertEquals(200,emptySources.statusCode());
@@ -866,6 +916,11 @@ class SessionTest {
             assertEquals("A", a.get(0).get("code").asString());
             assertEquals("B", a.get(1).get("code").asString());
             String overview = "companies/"+first+"/overview";
+            String daily = overview+"/daily?day=2026-12-08&store=";
+            var unknown = send(daily+a.get(0).get("id").asString(),null,null);
+            assertEquals(200,unknown.statusCode());
+            assertEquals("UNKNOWN_START",json.readTree(unknown.body()).get("status").asString());
+            assertEquals(404,send(daily+UUID.randomUUID(),null,null).statusCode());
             String windows = overview+"/windows";
             var published = send(windows+"?day=2026-12-08",null,null);
             assertEquals(200,published.statusCode());
