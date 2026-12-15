@@ -37,6 +37,10 @@ compose run --rm -T --no-deps --entrypoint sh migrate -ec '
     sh /tmp/old/migrate.sh'
 sh demo/install.sh
 test "$(sql 'select max(version) from tw.migration')" = 21
+sql "insert into tw.handling(tenant_id,alert_id,version,evidence,actor_id,request_id,operation,status,owner_id,note)
+    select e.tenant_id,e.alert_id,1,e.revision,a.account_id,gen_random_uuid(),'CONFIRM','CONFIRMED',a.account_id,'legacy'
+    from tw.decline_evidence e join tw.member m using(tenant_id) join tw.account a using(account_id)
+    where a.login='captain' order by e.alert_id limit 1"
 before=$(check_data)
 mkdir -p .local
 dir=".local/$source_project"
@@ -51,7 +55,7 @@ if sh ops/database.sh restore "$dir"; then
 fi
 if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
     cp -r /db /tmp/fault
-    echo "SELECT 1/0;" >> /tmp/fault/migrations/026_pending_deliveries.sql
+    echo "SELECT 1/0;" >> /tmp/fault/migrations/027_handling_deadline.sql
     PGPASSWORD=$(cat /run/secrets/db_migrate)
     export PGPASSWORD
     sh /tmp/fault/migrate.sh'; then
@@ -60,9 +64,11 @@ if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
 fi
 test "$(sql "select max(version),to_regclass('tw.continuous_inventory') is null,to_regclass('tw.pending_deliveries') is null from tw.migration")" = '21|t|t'
 test "$before" = "$(check_data)"
+test "$(sql "select count(*) from information_schema.columns where table_schema='tw' and table_name='handling' and column_name='deadline'")" = 0
 compose run --rm -T --no-deps migrate
 test "$(sql 'select max(version) from tw.migration')" = "$(ls db/migrations/*.sql | wc -l | tr -d ' ')"
 test "$before" = "$(check_data)"
+test "$(sql "select count(*) from tw.handling where note='legacy' and deadline is null and deadline_action='KEEP'")" = 1
 test "$(sql "select count(*) from tw.continuous_inventory")" = 0
 test "$(sql "set role tw_api; select count(*) from tw.pending_deliveries")" = 0
 test "$(sql "set role tw_api; set tw.tenant_id='a0000000-0000-0000-0000-000000000001';

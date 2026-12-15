@@ -159,9 +159,17 @@ class SessionTest {
             String assignment = """
                 {"request":"%s","evidence":1,"version":0,"operation":"ASSIGN","owner":"%s","note":""}
                 """.formatted(UUID.randomUUID(),actor);
+            var hqId = json.readTree(send(hq,path,null,null).body()).get("actor").asString();
+            var deadline = "2099-02-26T21:00:00+08:00";
+            var scheduled = assignment.replace("}",",\"deadlineAction\":\"SET\",\"deadline\":\""+deadline+"\"}");
+            assertEquals(400,send(hq,path,scheduled.replace("2099-02-26T","2001-02-26T"),csrf(hq)).statusCode());
+            assertEquals(400,send(hq,path,scheduled.replace("SET","KEEP"),csrf(hq)).statusCode());
             assertEquals(403,send(path,assignment,csrf()).statusCode());
             assertEquals(404,send(hq,path,assignment.replace(actor,UUID.randomUUID().toString()),csrf(hq)).statusCode());
-            assertEquals(200,send(hq,path,assignment,csrf(hq)).statusCode());
+            assertEquals(200,send(hq,path,scheduled,csrf(hq)).statusCode());
+            assertEquals(200,send(hq,path,scheduled,csrf(hq)).statusCode());
+            assertEquals(409,send(hq,path,assignment,csrf(hq)).statusCode());
+            assertTrue(send(tasks,null,null).body().contains("2099-02-26T13:00:00Z"));
             assertTrue(send(hq,tasks+"&owner=captain",null,null).body().contains(id));
             assertFalse(send(tasks+"&owner=*",null,null).body().contains(id));
             String confirm = """
@@ -184,24 +192,64 @@ class SessionTest {
                 assertEquals(200,send(path,winner,csrf()).statusCode());
                 assertEquals(409,send(path,winner.replace("核实","替换"),csrf()).statusCode());
             }
+            seed.executeUpdate("""
+                update tw.handling set deadline='2026-01-01T00:00:00Z' where version=2 and owner_id=(select account_id from tw.account where login='captain');
+                update tw.member set active=false where account_id=(select account_id from tw.account where login='captain');
+                update tw.member set can_handle=true where account_id=(select account_id from tw.account where login='triage')
+                """);
+            assertEquals(403,send(tasks,null,null).statusCode());
+            String queue = send(hq,tasks,null,null).body();
+            assertTrue(queue.contains("\"overdue\":true"));
+            assertTrue(queue.contains("\"needsAssignment\":true"));
+            var reassign = """
+                {"request":"%s","evidence":1,"version":%d,"operation":"ASSIGN","owner":"%s","note":"交班"}
+                """;
+            String transfer = reassign.formatted(UUID.randomUUID(),2,hqId);
+            assertEquals(400,send(hq,path,transfer.replace("交班",""),csrf(hq)).statusCode());
+            assertEquals(200,send(hq,path,transfer,csrf(hq)).statusCode());
+            var moved = json.readTree(send(hq,path,null,null).body()).get("entries").get(0);
+            assertEquals("CONFIRMED",moved.get("status").asString());
+            assertEquals(actor,moved.get("priorOwner").asString());
+            assertEquals("2026-01-01T00:00:00Z",moved.get("deadline").asString());
+            assertTrue(send(hq,tasks,null,null).body().contains("\"overdue\":true"));
+            seed.executeUpdate("update tw.member set active=true where account_id=(select account_id from tw.account where login='captain')");
+            String back = reassign.formatted(UUID.randomUUID(),3,actor).replace("}",",\"deadlineAction\":\"CLEAR\"}");
+            assertEquals(200,send(hq,path,back,csrf(hq)).statusCode());
+            assertTrue(json.readTree(send(path,null,null).body()).get("entries").get(0).get("deadline").isNull());
             String resolve = """
-                {"request":"%s","evidence":1,"version":2,"operation":"RESOLVE","owner":"%s",
+                {"request":"%s","evidence":1,"version":4,"operation":"RESOLVE","owner":"%s",
                  "note":"补货","effectiveAt":"2026-12-08T21:00:00+08:00"}
                 """.formatted(UUID.randomUUID(),actor);
-            assertEquals(200,send(path,resolve,csrf()).statusCode());
-            assertEquals(200,send(path,resolve,csrf()).statusCode());
+            var next = reassign.formatted(UUID.randomUUID(),4,hqId);
+            String current = csrf(), other = csrf(hq);
+            int version;
+            try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var a = pool.submit(() -> { gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                    return send(path,resolve,current).statusCode(); });
+                var b = pool.submit(() -> { gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                    return send(hq,path,next,other).statusCode(); });
+                assertEquals(java.util.Set.of(200,409),java.util.Set.of(a.get(),b.get()));
+                if (a.get()==200) {
+                    assertEquals(200,send(path,resolve,csrf()).statusCode());
+                    version=5;
+                } else {
+                    assertEquals(200,send(hq,path,resolve.replace(actor,hqId)
+                        .replace("\"version\":4","\"version\":5"),csrf(hq)).statusCode());
+                    version=6;
+                }
+            }
             assertFalse(send(tasks,null,null).body().contains(id));
             assertFalse(send(tasks+"&bucket=review",null,null).body().contains(id));
             var entries = json.readTree(send(hq,path,null,null).body()).get("entries");
-            assertEquals(3,entries.size());
+            assertEquals(version,entries.size());
             assertEquals("RESOLVED",entries.get(0).get("status").asString());
             assertEquals("补货",entries.get(0).get("note").asString());
-            String review = path.replace("/handling","/review?version=3&revision=1");
+            String review = path.replace("/handling","/review?version="+version+"&revision=1");
             var observation = json.readTree(send(hq,review,null,null).body());
             assertEquals("1260.00",observation.get("originalNet").asString());
             assertEquals("waiting",observation.get("nextDay").get("state").asString());
             assertTrue(observation.get("firstComplete").isNull());
-            assertEquals(409,send(review.replace("version=3","version=2"),null,null).statusCode());
+            assertEquals(409,send(review.replace("version="+version,"version=2"),null,null).statusCode());
             assertEquals(409,send(review.replace("revision=1","revision=2"),null,null).statusCode());
             var audits = seed.executeQuery("select count(*) from tw.audit where action='DECLINE_CONFIRM'");
             assertTrue(audits.next());

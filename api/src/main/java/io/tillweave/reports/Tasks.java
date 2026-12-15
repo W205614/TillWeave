@@ -28,7 +28,8 @@ class Tasks {
     enum Bucket { open, today, past, review }
     record Task(Store store, LocalDate day, LocalDate baselineDay, String source, LocalTime start,
                 LocalTime end, Overview.Alert alert, String difference, boolean today,
-                LocalDate firstComplete, boolean nextDay, boolean nextWeek) {}
+                LocalDate firstComplete, boolean nextDay, boolean nextWeek,
+                java.time.Instant deadline, boolean overdue, boolean needsAssignment) {}
     record Page(List<Store> authorized, List<Task> items, boolean more) {}
 
     @GetMapping
@@ -52,7 +53,7 @@ class Tasks {
         // not just elapsed calendar time since the action.
         var items = db.sql("""
             with visible as (
-                select d.*,s.code,s.name,coalesce(h.version,0) as version,h.owner_id,h.effective_at,
+                select d.*,s.code,s.name,coalesce(h.version,0) as version,h.owner_id,h.effective_at,h.deadline,
                        coalesce(h.status,'OPEN') as status,
                        (d.starts_at at time zone 'Asia/Shanghai')::date as day,
                        (statement_timestamp() at time zone 'Asia/Shanghai')::date as today
@@ -66,7 +67,11 @@ class Tasks {
                    (d.starts_at at time zone 'Asia/Shanghai')::time,(d.ends_at at time zone 'Asia/Shanghai')::time,
                    d.alert_id,d.revision,d.status,p.login,d.version,
                    (c.result->>'net_fen')::numeric-(b.result->>'net_fen')::numeric,d.day=d.today,
-                   (o.first_at at time zone 'Asia/Shanghai')::date,o.next_day,o.next_week
+                   (o.first_at at time zone 'Asia/Shanghai')::date,o.next_day,o.next_week,
+                   d.deadline,d.status in ('OPEN','CONFIRMED') and d.deadline<=statement_timestamp(),
+                   case when :assign and d.owner_id is not null and d.status in ('OPEN','CONFIRMED')
+                        then not exists(select from tw.handlers(d.store_id) where id=d.owner_id)
+                        else false end
             from visible d
             join tw.metric_version c on c.tenant_id=d.tenant_id and c.version_id=d.current_id
             join tw.metric_version b on b.tenant_id=d.tenant_id and b.version_id=d.baseline_id
@@ -89,7 +94,7 @@ class Tasks {
                   end
             order by d.starts_at desc,d.store_id,d.alert_id limit 21 offset :offset
             """).param("stores",store==null ? ids : List.of(store)).param("actor",actor.id())
-            .param("allOwners",!actor.role().equals("MANAGER")).param("day",day==null ? "" : day.toString())
+            .param("assign",actor.canAssign()).param("allOwners",!actor.role().equals("MANAGER")).param("day",day==null ? "" : day.toString())
             .param("owner",owner.strip()).param("status",status).param("bucket",bucket.name())
             .param("offset",20L*page).query((rs,i) -> {
                 var date = rs.getObject(4,LocalDate.class);
@@ -97,7 +102,8 @@ class Tasks {
                     date,date.minusWeeks(1),rs.getString(5),rs.getObject(6,LocalTime.class),rs.getObject(7,LocalTime.class),
                     new Overview.Alert(rs.getObject(8,UUID.class),rs.getInt(9),"active",rs.getString(10),
                         rs.getString(11),rs.getInt(12)),Declines.yuan(rs.getString(13)),rs.getBoolean(14),
-                    rs.getObject(15,LocalDate.class),rs.getBoolean(16),rs.getBoolean(17));
+                    rs.getObject(15,LocalDate.class),rs.getBoolean(16),rs.getBoolean(17),
+                    Handling.instant(rs,18),rs.getBoolean(19),rs.getBoolean(20));
             }).list();
         return new Page(allowed,items.stream().limit(20).toList(),items.size()>20);
     }

@@ -27,10 +27,15 @@ class Handling {
     }
 
     enum Action { ASSIGN, CONFIRM, DISMISS, RESOLVE, CORRECT }
+    enum Deadline { KEEP, SET, CLEAR }
     record Command(UUID request, Integer evidence, Integer version, Action operation, UUID owner,
-                   String note, Instant effectiveAt) {
+                   String note, Instant effectiveAt, Deadline deadlineAction, Instant deadline) {
         Command {
+            if (deadlineAction==null) deadlineAction=Deadline.KEEP;
             if (request==null || evidence==null || evidence<1 || version==null || version<0 ||
+                (operation!=Action.ASSIGN && deadlineAction!=Deadline.KEEP) ||
+                (deadlineAction==Deadline.SET)!=(deadline!=null) ||
+                (deadline!=null && (deadline.getNano()!=0 || deadline.isAfter(Instant.parse("9999-12-31T15:59:59Z")))) ||
                 operation==null || owner==null || note==null || note.length()>500 || note.indexOf(0)>=0 ||
                 (note.isBlank() && operation!=Action.ASSIGN && operation!=Action.CONFIRM) ||
                 ((operation==Action.RESOLVE || operation==Action.CORRECT) != (effectiveAt!=null)) ||
@@ -43,7 +48,8 @@ class Handling {
     }
     record Handler(UUID id, String login) {}
     record Entry(int version, int evidence, UUID actor, UUID owner, String operation, String status,
-                 String note, Instant effectiveAt, Instant recorded) {}
+                 String note, Instant effectiveAt, Instant recorded, Instant deadline,
+                 UUID priorOwner, Instant priorDeadline) {}
     record Timeline(UUID actor, boolean canAssign, boolean canHandle, List<Handler> handlers,
                     List<Handler> participants, List<Entry> entries) {}
     record Snapshot(int revision, String conclusion, Instant start) {}
@@ -77,18 +83,25 @@ class Handling {
         UUID store = store(actor,alert);
         if (before!=null && before<=1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var entries = db.sql("""
-            select version,evidence,actor_id as actor,owner_id as owner,operation,status,note,
-                   effective_at,recorded_at as recorded
-            from tw.handling where alert_id=? and version<=? order by version desc limit 20
+            select h.version,h.evidence,h.actor_id,h.owner_id,h.operation,h.status,h.note,
+                   h.effective_at,h.recorded_at,h.deadline,p.owner_id,p.deadline
+            from tw.handling h left join tw.handling p on p.tenant_id=h.tenant_id
+                and p.alert_id=h.alert_id and p.version=h.version-1
+            where h.alert_id=? and h.version<=? order by h.version desc limit 20
             """).params(alert,before==null ? Integer.MAX_VALUE : before-1).query((rs,i) -> {
-                var effective = rs.getObject(8,OffsetDateTime.class);
                 return new Entry(rs.getInt(1),rs.getInt(2),rs.getObject(3,UUID.class),
                     rs.getObject(4,UUID.class),rs.getString(5),rs.getString(6),rs.getString(7),
-                    effective==null ? null : effective.toInstant(),rs.getTimestamp(9).toInstant());
+                    instant(rs,8),rs.getTimestamp(9).toInstant(),instant(rs,10),
+                    rs.getObject(11,UUID.class),instant(rs,12));
             }).list();
         return new Timeline(actor.id(),actor.canAssign(),canHandle(actor),
             actor.canAssign() ? handlers(store) : List.of(),
             db.sql("select * from tw.participants(?)").param(alert).query(Handler.class).list(),entries);
+    }
+
+    static Instant instant(java.sql.ResultSet rs, int column) throws java.sql.SQLException {
+        var value = rs.getObject(column,OffsetDateTime.class);
+        return value==null ? null : value.toInstant();
     }
 
     record Observation(Instant start, String state, UUID version, String net, String change) {}
@@ -178,7 +191,25 @@ class Handling {
     }
 
     record Receipt(int version, String status) {}
-    record Previous(int version, String status, UUID owner) {}
+    record Previous(int version, String status, UUID owner, Instant deadline) {}
+
+    private Instant assignedDeadline(Previous previous, Command request) {
+        if (previous.owner()!=null && request.note().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        return switch (request.deadlineAction()) {
+            case KEEP -> previous.deadline();
+            case CLEAR -> {
+                if (previous.deadline()==null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+                yield null;
+            }
+            case SET -> {
+                if (!db.sql("select clock_timestamp() < ?").param(request.deadline().atOffset(java.time.ZoneOffset.UTC))
+                        .query(Boolean.class).single()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+                yield request.deadline();
+            }
+        };
+    }
 
     @PostMapping("/handling")
     @Transactional
@@ -196,14 +227,15 @@ class Handling {
             .query((rs,i) -> true).single();
         db.sql("select tw.lock_generation(?)").param(store).query(Long.class).single();
         var replay = db.sql("""
-            select version,evidence,owner_id,operation,status,note,effective_at
+            select version,evidence,owner_id,operation,status,note,effective_at,deadline_action,deadline
             from tw.handling where alert_id=? and actor_id=? and request_id=?
             """).params(alert,actor.id(),request.request()).query((rs,i) -> {
-                var effective = rs.getObject(7,OffsetDateTime.class);
                 if (rs.getInt(1)-1!=request.version() || rs.getInt(2)!=request.evidence()
                     || !request.owner().equals(rs.getObject(3)) || !request.operation().name().equals(rs.getString(4))
                     || !request.note().equals(rs.getString(6))
-                    || !Objects.equals(request.effectiveAt(),effective==null ? null : effective.toInstant())) {
+                    || !Objects.equals(request.effectiveAt(),instant(rs,7))
+                    || !request.deadlineAction().name().equals(rs.getString(8))
+                    || request.deadlineAction()==Deadline.SET && !request.deadline().equals(instant(rs,9))) {
                     throw conflict();
                 }
                 return new Receipt(rs.getInt(1),rs.getString(5));
@@ -214,30 +246,36 @@ class Handling {
             .param(alert).query((rs,i) -> new Snapshot(rs.getInt(1),rs.getString(2),rs.getTimestamp(3).toInstant()))
             .single();
         var previous = db.sql("""
-            select version,status,owner_id as owner from tw.handling
+            select version,status,owner_id,deadline from tw.handling
             where alert_id=? order by version desc limit 1
-            """).param(alert).query(Previous.class).optional().orElse(new Previous(0,"OPEN",null));
+            """).param(alert).query((rs,i) -> new Previous(rs.getInt(1),rs.getString(2),
+                rs.getObject(3,UUID.class),instant(rs,4))).optional().orElse(new Previous(0,"OPEN",null,null));
         if (!evidence.conclusion().equals("active") || evidence.revision()!=request.evidence()
             || previous.version()!=request.version()) throw conflict();
         if (request.effectiveAt()!=null && request.effectiveAt().isBefore(evidence.start())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         var status = transition(previous.status(),request.operation());
+        Instant deadline = previous.deadline();
         if (assign) {
             if (handlers(store).stream().noneMatch(h -> h.id().equals(request.owner()))) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND);
             }
+            deadline = assignedDeadline(previous,request);
         } else if (previous.owner()!=null && !previous.owner().equals(actor.id())) {
             throw conflict();
         }
         int version = previous.version()+1;
         db.sql("""
             insert into tw.handling(tenant_id,alert_id,version,evidence,actor_id,request_id,
-                                    operation,status,owner_id,note,effective_at)
-            values(tw.current_tenant(),?,?,?,?,?,?,?,?,?,?)
+                                    operation,status,owner_id,note,effective_at,deadline_action,deadline)
+            values(tw.current_tenant(),?,?,?,?,?,?,?,?,?,?,?,?)
             """).params(alert,version,request.evidence(),actor.id(),request.request(),
                 request.operation().name(),status,request.owner(),request.note())
             .param(10,request.effectiveAt()==null ? null : request.effectiveAt().atOffset(java.time.ZoneOffset.UTC),
+                java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
+            .param(11,request.deadlineAction().name())
+            .param(12,deadline==null ? null : deadline.atOffset(java.time.ZoneOffset.UTC),
                 java.sql.Types.TIMESTAMP_WITH_TIMEZONE).update();
         access.audit(actor.id(),"DECLINE_"+request.operation(),alert,request.request());
         return new Receipt(version,status);
