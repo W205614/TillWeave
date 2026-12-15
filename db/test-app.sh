@@ -42,4 +42,27 @@ PY
 test "$(compose exec -T db psql -XAt -U postgres -d tillweave -c "select count(*) from pg_stat_activity where usename='tw_api'")" -gt 0
 compose stop agent
 curl -fsS "$url/api/csrf" >/dev/null
+TW_DEMO_PASSWORD=$(openssl rand -hex 24)
+export TW_DEMO_PASSWORD COMPOSE_PROJECT_NAME=$project
+sh demo/install.sh
+original=$(compose exec -T db psql -XAt -U postgres -d tillweave -c "select count(*) from tw.metric_version")
+test "$original" -gt 0
+TW_DEMO_PASSWORD=$(openssl rand -hex 24) sh demo/install.sh | grep -q 'already installed'
+test "$original" = "$(compose exec -T db psql -XAt -U postgres -d tillweave -c 'select count(*) from tw.metric_version')"
+python - "$url" <<'PY'
+import json, os, sys, urllib.request
+from http.cookiejar import CookieJar
+base = sys.argv[1]+"/api/"
+client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+def post(path, body):
+    csrf = json.load(client.open(base+"csrf"))["token"]
+    return client.open(urllib.request.Request(base+path, body, {"X-CSRF-TOKEN": csrf}))
+assert post("login", ("username=viewer&password="+os.environ["TW_DEMO_PASSWORD"]).encode()).status == 204
+tenant = "companies/a0000000-0000-0000-0000-000000000001"
+assert len(json.load(post("session/"+tenant,b""))["stores"]) == 2
+report = json.load(client.open(base+tenant+"/overview"))
+assert report["difference"] == "-700.00" and report["comparable"] == 1
+assert report["rows"][1]["current"]["received"] == 1
+print("Verified idempotent demo login, scoped amounts and incomplete batch")
+PY
 echo 'Verified isolated full stack and independent model service'

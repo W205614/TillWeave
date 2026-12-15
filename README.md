@@ -247,6 +247,14 @@ docker compose -f compose.yml -f compose.app.yml ps -a
 
 日常停止开发栈使用 `docker compose -f compose.yml -f compose.app.yml stop`，再次启动使用相同项目名、配置与机密。保留数据卷。数据库、Worker、API 和调查服务均不向宿主机映射端口。
 
+## 导入空库演示
+
+在独立演示项目按上节启动完整应用，保留同一 `COMPOSE_PROJECT_NAME` 和数据库机密，先不创建平台账号。为 `TW_DEMO_PASSWORD` 提供单独的随机演示口令（16 至 72 位英文字母、数字、下划线或短横线），在根目录显式执行 `sh demo/install.sh`。演示身份共用此口令，只适用于隔离的合成环境。不要在真实业务库中使用。
+
+用 `viewer` 登录选择甲企业，检查 2026-12-08 晚高峰。A 店净销售比上周少 700 元，B 店只收到一半分片。选择乙企业核对同名 A 店的不同数据。另有 `dispatcher` 分派、`captain` 处理、`auditor` 查审计、`uploader` 补传和 `operator` 重算。各自权限限于合成范围。
+
+已有租户或账户的非演示库拒绝初始化。初始化中的组织和账号在同一事务提交。随后由 Worker 发布演示窗口，失败可用原配置重新执行，已完成的库不会重置账户或再次导入。普通启动不触发该流程。
+
 ## 启动开发数据库
 
 在 shell 中从本机机密管理器提供不同的单行随机值 `TW_DB_ADMIN` 与 `TW_DB_MIGRATE`，同一卷始终使用首次初始化时的值。Compose 以机密文件提供给服务，迁移服务只读取自己的机密。数据库不映射宿主端口。
