@@ -53,7 +53,7 @@ publish_demo() {
     docker run --rm --network "container:$db" \
         -v "$source_dir/../worker:/app/worker:ro" -v "$source_dir/../demo:/app/demo:ro" \
         -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
-        --entrypoint python "$worker" -m demo.prepare "$1"
+        --entrypoint python "$worker" -m demo.prepare "$@"
 }
 if [ "$mode" = web ] || [ "$mode" = api ]; then
     publish_demo partial
@@ -88,7 +88,7 @@ if [ "$mode" = web ]; then
         export TW_API_ORIGIN
         unset TW_AGENT_TOKEN TW_AGENT_URL
         python -u ../agent/acceptance.py partial
-        publish_demo complete
+        publish_demo complete --inquiry
         python -u ../agent/acceptance.py complete
         TW_TEST_DB=$db python -u ../agent/transitions.py
         exit 0
@@ -103,7 +103,21 @@ if [ "$mode" = web ]; then
     cd ../web
     npm test -- --grep-invert '补齐后|推进复盘'
     docker exec "$db" psql -X -U tw_api -f /db/test/assortment.sql
-    publish_demo complete
+    publish_demo complete --inquiry
+    # Actual API and Agent share only an ephemeral test token. Only the provider transport is replaced.
+    test_agent=$(docker build -q "$source_dir/../agent")
+    TW_AGENT_TOKEN=$(openssl rand -hex 32)
+    export TW_AGENT_TOKEN
+    stub=$(docker run --rm -d --network "container:$db" -e TW_AGENT_TOKEN \
+        -v "$source_dir/test/browser_model.py:/app/agent/browser_model.py:ro" \
+        --entrypoint python "$test_agent" -m agent.browser_model)
+    trap 'docker stop -t 5 "$stub" "$consumer" "$api" "$db" >/dev/null' EXIT
+    docker stop -t 5 "$api" >/dev/null
+    api=$(docker run --rm -d --network "container:$db" \
+        -e TW_AGENT_TOKEN -e TW_AGENT_URL=http://127.0.0.1:8000 \
+        -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
+        --entrypoint java "$image" -jar target/api-0.1.0-SNAPSHOT.jar)
+    unset TW_AGENT_TOKEN
     npm test -- --grep '补齐后' --output=test-results/complete
     publish_demo next
     npm test -- --grep '推进复盘次日' --output=test-results/next

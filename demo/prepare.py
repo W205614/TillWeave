@@ -8,7 +8,7 @@ from uuid import UUID
 
 import psycopg
 
-from demo.generate import generate
+from demo.generate import delivery, generate
 from worker.accounting import post
 from worker.delivery import receive
 from worker.metrics import Window
@@ -31,6 +31,17 @@ def load(conn, root, tenant, stores, source=None, *, continuous_inventory=False)
     return windows
 
 
+def inquiry_windows(conn, root, tenant):
+    # Opposite changes under the same SKU, equal refund amounts on different sale dates.
+    folder = root / "focus"
+    delivery(folder, "A", -7, 5, (4, 0, 0), unit=10000, returns=1)
+    delivery(folder, "A", -1, 1, unit=10000)
+    delivery(folder, "A", 0, 5, (2, 0, 0), unit=10000, cross_day=True)
+    delivery(folder, "B", -7, 5, (2, 0, 0), unit=10000)
+    delivery(folder, "B", 0, 5, (4, 0, 0), unit=10000)
+    return load(conn, folder, tenant, {"A", "B"}, "focus")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, psycopg.connect(autocommit=True) as conn:
         root = Path(tmp) / "data"
@@ -42,6 +53,8 @@ if __name__ == "__main__":
         windows = load(conn, root / "first", first, {"A", "B", "C"}, continuous_inventory=evidence)
         windows += load(conn, root / "refund", first, {"A"}, "refund")
         windows += load(conn, root / "correction", first, {"A"}, "correction")
+        if "--inquiry" in sys.argv:
+            windows += inquiry_windows(conn, root, first)
         publish(conn, first, calculate(conn, first, windows))
         windows = load(conn, root / "second", second, {"A"}, continuous_inventory=evidence)
         publish(conn, second, calculate(conn, second, windows))
