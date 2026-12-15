@@ -17,3 +17,4 @@ jobs:
         with:
           persist-credentials: false
       - run: sh db/test.sh
+      - run: sh db/test-compose.sh
