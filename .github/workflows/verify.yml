@@ -29,6 +29,10 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps chromium --only-shell
         working-directory: web
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: api/target/maven-dependencies
+          key: maven-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('api/pom.xml', 'api/Dockerfile.test') }}
       - run: sh db/test.sh web
 
   api:
@@ -38,7 +42,23 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - id: maven
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: api/target/maven-dependencies
+          key: maven-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('api/pom.xml', 'api/Dockerfile.test') }}
       - run: sh db/test.sh api
+      - name: Collect downloaded Maven dependencies
+        if: github.event_name == 'push' && steps.maven.outputs.cache-hit != 'true'
+        run: |
+          docker run --rm --network none --entrypoint sh \
+            -v "$PWD/api/target/maven-dependencies:/out" "$(cat api/target/test-image-id)" \
+            -ec 'cp -R /repo/. /out/'
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.maven.outputs.cache-hit != 'true'
+        with:
+          path: api/target/maven-dependencies
+          key: ${{ steps.maven.outputs.cache-primary-key }}
 
   demo:
     runs-on: ubuntu-latest

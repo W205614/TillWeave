@@ -7,8 +7,9 @@ if [ "${1:-}" = worker ]; then
     image=$(docker build -q -f ../worker/Dockerfile.test ../worker)
 elif [ "${1:-}" = api ] || [ "${1:-}" = web ]; then
     # Keep Maven diagnostics visible when BuildKit fails before test startup.
-    mkdir -p ../api/target
-    docker build --progress=plain --iidfile ../api/target/test-image-id -f ../api/Dockerfile.test ../api
+    mkdir -p ../api/target/maven-dependencies
+    docker build --progress=plain --iidfile ../api/target/test-image-id \
+        --build-context mavenrepo=../api/target/maven-dependencies -f ../api/Dockerfile.test ../api
     image=$(cat ../api/target/test-image-id)
 fi
 mode=${1:-}
