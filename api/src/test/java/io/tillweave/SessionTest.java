@@ -111,6 +111,44 @@ class SessionTest {
         }
     }
 
+    private void noticeTenantSwitch(String company, String unread) throws Exception {
+        var json = new JsonMapper();
+        var item = json.readTree(unread).get("items").get(0);
+        var store = item.get("store");
+        assertEquals("A",store.get("code").asString());
+        assertTrue(item.get("readAt").isNull());
+        var alert = item.get("alert").get("id").asString();
+        var read = "/notices/"+alert+"/"+item.get("version").asInt()+"/assigned/read?requestId="+UUID.randomUUID();
+        var evidence = "/declines/"+alert+"/evidence";
+        String other = "b0000000-0000-0000-0000-000000000002";
+        String first = "companies/"+company, second = "companies/"+other;
+        // Keep the first tab's CSRF token and request intact while the same session switches companies.
+        String token = csrf();
+        assertEquals(200,send("session/companies/"+other,"",token).statusCode());
+        assertEquals(403,send(first+"/notices",null,null).statusCode());
+        assertEquals(403,send(first+read,"",token).statusCode());
+        assertEquals(403,send(first+evidence,null,null).statusCode());
+
+        var list = send(second+"/notices",null,null);
+        assertEquals(200,list.statusCode());
+        var page = json.readTree(list.body());
+        assertEquals(1,page.get("authorized").size());
+        var sameCode = page.get("authorized").get(0);
+        assertEquals("A",sameCode.get("code").asString());
+        assertNotEquals(store.get("id"),sameCode.get("id"));
+        assertTrue(page.get("items").isEmpty());
+        assertEquals(0,page.get("unread").asInt());
+        assertEquals(404,send(second+read,"",token).statusCode());
+        assertEquals(404,send(second+evidence,null,null).statusCode());
+        assertEquals(list.body(),send(second+"/notices",null,null).body());
+
+        assertEquals(200,send("session/companies/"+company,"",token).statusCode());
+        assertEquals(unread,send(first+"/notices",null,null).body());
+        assertEquals(200,send(first+evidence,null,null).statusCode());
+        assertEquals(200,send(first+read,"",token).statusCode());
+        assertEquals(0,json.readTree(send(first+"/notices",null,null).body()).get("unread").asInt());
+    }
+
     private String transferredNotices(HttpClient hq, java.sql.Connection db, String hqId, String notices,
                                       String id, String path) throws Exception {
         var json = new JsonMapper();
@@ -181,7 +219,8 @@ class SessionTest {
             seed.executeUpdate("""
                 insert into tw.member(tenant_id,account_id,role,can_assign)
                 select tenant_id,account_id,case login when 'triage' then 'HQ' else 'MANAGER' end,login='triage'
-                from tw.tenant cross join tw.account where login in ('triage','captain') and name='甲企业'
+                from tw.tenant cross join tw.account
+                where (login in ('triage','captain') and name='甲企业') or (login='captain' and name='乙企业')
                 """);
             seed.executeUpdate("""
                 insert into tw.store_grant select tenant_id,account_id,store_id
@@ -234,7 +273,7 @@ class SessionTest {
             assertEquals(403,send(hq,notices,null,null).statusCode());
             assertEquals(400,send(notices+"?page=-1",null,null).statusCode());
             assertTrue(json.readTree(send(notices+"?page=1",null,null).body()).get("items").isEmpty());
-            assertEquals(403,send("companies/"+UUID.randomUUID()+"/notices",null,null).statusCode());
+            noticeTenantSwitch(company,assigned.body());
             assertTrue(send(hq,tasks+"&owner=captain",null,null).body().contains(id));
             assertFalse(send(tasks+"&owner=*",null,null).body().contains(id));
             String confirm = """
@@ -259,7 +298,8 @@ class SessionTest {
             }
             seed.executeUpdate("""
                 update tw.handling set deadline='2026-01-01T00:00:00Z' where version=2 and owner_id=(select account_id from tw.account where login='captain');
-                update tw.member set active=false where account_id=(select account_id from tw.account where login='captain');
+                update tw.member set active=false where tenant_id='a0000000-0000-0000-0000-000000000001'
+                and account_id=(select account_id from tw.account where login='captain');
                 update tw.member set can_handle=true where account_id=(select account_id from tw.account where login='triage')
                 """);
             assertEquals(403,send(tasks,null,null).statusCode());
@@ -278,7 +318,10 @@ class SessionTest {
             assertEquals(actor,moved.get("priorOwner").asString());
             assertEquals("2026-01-01T00:00:00Z",moved.get("deadline").asString());
             assertTrue(send(hq,tasks,null,null).body().contains("\"overdue\":true"));
-            seed.executeUpdate("update tw.member set active=true where account_id=(select account_id from tw.account where login='captain')");
+            seed.executeUpdate("""
+                update tw.member set active=true where tenant_id='a0000000-0000-0000-0000-000000000001'
+                and account_id=(select account_id from tw.account where login='captain')
+                """);
             String due = transferredNotices(hq,db,hqId,notices,id,path);
             assertEquals(200,send(hq,path,reassign.formatted(UUID.randomUUID(),3,actor),csrf(hq)).statusCode());
             assertEquals(404,send(hq,due,"",csrf(hq)).statusCode());
@@ -391,7 +434,8 @@ class SessionTest {
             assertTrue(audits.next());
             assertEquals(1,audits.getInt(1));
             seed.executeUpdate("""
-                update tw.member set active=false where account_id=(select account_id from tw.account where login='captain')
+                update tw.member set active=false where tenant_id='a0000000-0000-0000-0000-000000000001'
+                and account_id=(select account_id from tw.account where login='captain')
                 """);
             assertEquals(403,send(path,resolve,csrf()).statusCode());
             assertEquals(403,send(review,null,null).statusCode());
