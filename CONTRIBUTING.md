@@ -14,7 +14,7 @@ API 使用 Java 21、Maven、Spring Boot 4.2.0 与 PostgreSQL JDBC。运行 `sh 
 
 迁移 008 增加成员和审计表。用 `sh db/test.sh api` 验证一次性平台初始化、企业管理与授权拒绝。需要本地应用包时，在上述集成测试通过后执行 `mvn -f api/pom.xml -Dtest=PasswordTest package`。该打包命令仅运行密码和限流单元测试。平台初始化见 [README](README.md)，只对目标环境显式执行。
 
-如果 API 检查在容器启动前失败，请在 BuildKit 日志中定位首个 Maven 错误，区分依赖下载、编译和打包测试。镜像 ID 写入已忽略的 `api/target/test-image-id`。构建成功后还需确认独立 PostgreSQL 环境中的完整测试结果。
+如果 API 检查在容器启动前失败，请在 BuildKit 日志中定位首个 Maven 错误，区分依赖下载、编译和打包测试。API 和 Web 分别把镜像 ID 写入已忽略的 `api/target/test-image-id-api` 和 `api/target/test-image-id-web`。并行构建时，两者依次写入同一个 BuildKit 依赖缓存，避免解包或编译期间读到不完整的 JAR。构建成功后还需确认独立 PostgreSQL 环境中的完整测试结果。
 
 API 和浏览器测试通过 BuildKit 的命名上下文读取 `api/target/maven-dependencies`。本地脚本自动创建该目录，空目录可正常构建。CI 以运行平台、POM 和测试 Dockerfile 为缓存键，仅在主线 API 作业成功后保存测试容器内 Maven 下载的依赖。PR 作业只恢复匹配的依赖。目录中不得放置配置、凭据或业务数据，测试镜像和项目构建结果不进入这份缓存。
 

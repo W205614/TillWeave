@@ -2,7 +2,7 @@ FROM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eb
 WORKDIR /app
 COPY pom.xml .
 COPY src src
-RUN --mount=type=cache,id=tw-test-maven,target=/cache \
+RUN --mount=type=cache,id=tw-test-maven,target=/cache,sharing=locked \
     --mount=type=bind,from=mavenrepo,target=/seed \
     cp -R /seed/. /cache/ && \
     mvn -B -ntp -Dmaven.repo.local=/cache -Dtest=PasswordTest package && cp -r /cache /repo
