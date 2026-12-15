@@ -28,6 +28,21 @@ PGHOST=db PGDATABASE=tillweave sh db/migrate.sh
 
 迁移进程以 `tw_migrate` 身份在同一事务中加锁、检查 SHA-256、按序执行并记账。已执行脚本保持不变，新增 `db/migrations/NNN_name.sql`，编号连续，名称只用小写英文和下划线。只写事务内 SQL，显式限定模式。已有库升级前备份，失败检查日志并修正未应用迁移，已提交变更通过后续迁移修正或在独立环境恢复备份。应用只使用 `tw_api` 或 `tw_worker`。
 
+## 浏览器联调
+
+使用 Node.js 24、Docker、OpenSSL 与 POSIX shell。从仓库根目录运行以下命令。Linux 上若缺少浏览器系统库，可使用 Playwright 的 `--with-deps` 安装选项。
+
+```sh
+cd web
+npm ci --ignore-scripts
+npm run build
+npx playwright install chromium --only-shell
+cd ..
+sh db/test.sh web
+```
+
+测试由 Playwright 启动本机 4173 端口的 Vite 预览，转发 API 到随机回环端口。数据库只监听隔离容器内的回环地址。合成账户仅在临时库创建，测试结束停止容器。桌面和窄屏截图在 `web/test-results/`，不能代替真机验收。
+
 ## 提交
 
 从最新 `origin/main` 创建独立分支。每个 PR 解决一个问题，同步测试和文档。提交前运行上面的验证和 `git diff --cached --check`，复核暂存差异。请勿提交真实配置、用户数据和凭据。

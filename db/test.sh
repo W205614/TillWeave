@@ -5,16 +5,23 @@ export MSYS_NO_PATHCONV=1
 source_dir=$(pwd -W 2>/dev/null || pwd)
 if [ "${1:-}" = worker ]; then
     image=$(docker build -q -f ../worker/Dockerfile.test ../worker)
-elif [ "${1:-}" = api ]; then
+elif [ "${1:-}" = api ] || [ "${1:-}" = web ]; then
     # Keep Maven diagnostics visible when BuildKit fails before test startup.
     mkdir -p ../api/target
     docker build --progress=plain --iidfile ../api/target/test-image-id -f ../api/Dockerfile.test ../api
     image=$(cat ../api/target/test-image-id)
 fi
-db=$(docker run --rm -d --network none --tmpfs /var/lib/postgresql \
+mode=${1:-}
+if [ "$mode" = web ]; then
+    set -- -p 127.0.0.1::8080
+else
+    set -- --network none
+fi
+db=$(docker run --rm -d "$@" --tmpfs /var/lib/postgresql \
     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tillweave \
     -e PGDATABASE=tillweave -v "$source_dir:/db:ro" \
-    postgres@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58)
+    postgres@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58 \
+    -c listen_addresses=127.0.0.1)
 trap 'docker stop -t 5 "$db" >/dev/null' EXIT
 docker exec "$db" sh -ec '
     for i in $(seq 1 60); do
@@ -30,14 +37,27 @@ docker exec "$db" sh -ec '
     psql -X -U tw_api -f /db/test/catalog.sql
     psql -X -U tw_api -f /db/test/demo.sql
 '
-if [ "${1:-}" = worker ]; then
+if [ "$mode" = worker ]; then
     docker run --rm --network "container:$db" \
         -v "$source_dir/../worker:/app/worker:ro" -v "$source_dir/../demo:/app/demo:ro" \
         -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
         "$image" worker.test_delivery worker.test_accounting worker.test_metrics \
         worker.test_publication worker.test_jobs
-elif [ "${1:-}" = api ]; then
+elif [ "$mode" = api ]; then
     docker run --rm --network "container:$db" \
         -e TW_TEST_CLUSTER=isolated -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
         "$image"
+fi
+if [ "$mode" = web ]; then
+    TW_BROWSER_PASS=$(openssl rand -hex 24)
+    export TW_BROWSER_PASS
+    docker exec -e TW_BROWSER_PASS "$db" psql -X -U postgres -f /db/test/browser.sql
+    api=$(docker run --rm -d --network "container:$db" \
+        -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
+        --entrypoint java "$image" -jar target/api-0.1.0-SNAPSHOT.jar)
+    trap 'docker stop -t 5 "$api" "$db" >/dev/null' EXIT
+    TW_API_ORIGIN="http://$(docker port "$db" 8080/tcp)"
+    export TW_API_ORIGIN
+    cd ../web
+    npm test
 fi

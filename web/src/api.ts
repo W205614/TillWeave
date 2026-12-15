@@ -1,0 +1,21 @@
+export class RequestError extends Error {
+  constructor(readonly status: number) {
+    super('HTTP ' + status)
+  }
+}
+
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch('/api/' + path, { cache: 'no-store', ...options })
+  if (!response.ok) throw new RequestError(response.status)
+  return response.status === 204 ? undefined as T : response.json()
+}
+
+export async function post<T>(path: string, body?: URLSearchParams): Promise<T> {
+  const { token } = await request<{ token: string }>('csrf')
+  return request<T>(path, { method: 'POST', body, headers: { 'X-CSRF-TOKEN': token } })
+}
+
+export interface Company { id: string; name: string }
+export interface Store extends Company { code: string }
+export interface Scope { company: string; role: string; stores: Store[] }
+export interface Account { login: string; accountId: string }
