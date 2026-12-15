@@ -19,4 +19,5 @@ docker exec "$db" sh -ec '
     for role in tw_api tw_worker; do
         psql -X -U "$role" -f /db/test/isolation.sql
     done
+    psql -X -U tw_api -f /db/test/catalog.sql
 '
