@@ -9,7 +9,11 @@ interface Totals {
   actual:string|null; target:string|null; knownTarget:string|null; difference:string|null; rate:string|null
 }
 export interface Summary { progress:Totals|null; plan:Totals; futureGaps:Gaps }
+export interface RegionRow {
+  region:Store|null; stores:string[]; summary:Summary; rank:number|null; limited:boolean
+}
 export interface Report {
+  regions:RegionRow[]
   trace:string; generated:string; today:string; period:Period; start:string; end:string; cutoff:string|null
   authorized:Store[]; total:Summary; stores:{store:Store;summary:Summary}[]
 }

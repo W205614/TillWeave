@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope, type Store } from './api'
 import { lostAccess, stamp, type Published } from './report'
 import { status, type Details } from './daily'
-import { amount, gaps, rate, target, type Calendar, type Period, type Report } from './period'
+import { amount, gaps, rate, target, type Calendar, type Period, type RegionRow, type Report } from './period'
 import DailyReport from './DailyReport.vue'
 
 const props = defineProps<{scope:Scope}>()
@@ -21,6 +21,12 @@ const busy = ref(false)
 const error = ref('')
 const page = ref(0)
 const pageSize = 20
+const regionPage = ref(0)
+const opened = shallowRef<RegionRow>()
+const members = computed(()=>{
+  const ids = new Set(opened.value?.stores)
+  return report.value?.stores.map(item=>item.store).filter(store=>ids.has(store.id))
+})
 const controller = new AbortController()
 const signal = controller.signal
 let listPosition = 0
@@ -29,7 +35,8 @@ let detailPosition = 0
 
 function reset() {
   report.value = selected.value = calendar.value = detail.value = undefined
-  page.value = 0
+  page.value = regionPage.value = 0
+  opened.value = undefined
   error.value = ''
 }
 
@@ -192,6 +199,39 @@ onUnmounted(()=>controller.abort())
           </template>
           <small>{{ stamp(report.generated) }} · 查询编号 {{ report.trace }}</small>
         </div>
+        <section v-if="report.regions.length" class="regions" aria-label="区域对比">
+          <h3>区域对比</h3>
+          <p>仅对本次查询中授权、实际和目标均完整的区域排名。按未舍入的达成率排序，同率并列。</p>
+          <ul :inert="busy">
+            <li v-for="row in report.regions.slice(regionPage*pageSize,(regionPage+1)*pageSize)" :key="row.region?.id ?? ''">
+              <strong>
+                {{ row.region ? row.region.code+' · '+row.region.name : '区域归属待核' }}
+                <small>{{ row.rank===null ? '不参评' : '第 '+row.rank+' 名' }}{{ row.region && row.limited ? ' · 仅授权范围' : '' }}</small>
+              </strong>
+              <div v-if="row.summary.progress">
+                净销售 {{ amount(row.summary.progress.actual) }} · {{ target(row.summary.progress) }}
+                <small>差额 {{ amount(row.summary.progress.difference) }} · 达成率 {{ rate(row.summary.progress) }}</small>
+                <small>应覆盖 {{ row.summary.progress.expected }} · 完整 {{ row.summary.progress.complete }} · 有目标 {{ row.summary.progress.targeted }} 门店日</small>
+                <small class="reason">{{ gaps(row.summary.progress.gaps) }}</small>
+              </div>
+              <div v-if="!report.cutoff || report.cutoff<report.end">
+                全期{{ target(row.summary.plan) }}
+                <small class="reason">{{ gaps(row.summary.plan.gaps) }}</small>
+              </div>
+              <button class="switch" :aria-expanded="opened===row" @click="opened=opened===row?undefined:row">查看门店</button>
+              <div v-if="opened===row" class="region-shops">
+                <small>打开全周期门店日历，逐日核对所属区域。</small>
+                <button v-for="store in members" :key="store.id" class="switch" @click="openCalendar(store)">{{ store.code }} · {{ store.name }}</button>
+              </div>
+            </li>
+          </ul>
+          <nav v-if="report.regions.length>pageSize">
+            <button class="switch" :disabled="busy || !regionPage" @click="regionPage--">上页区域</button>
+            {{ regionPage+1 }} / {{ Math.ceil(report.regions.length/pageSize) }}
+            <button class="switch" :disabled="busy || (regionPage+1)*pageSize>=report.regions.length" @click="regionPage++">下页区域</button>
+          </nav>
+          <h3>门店明细</h3>
+        </section>
         <ul :inert="busy">
           <li v-for="item in report.stores.slice(page*pageSize,(page+1)*pageSize)" :key="item.store.id">
             <strong>{{ item.store.code }} · {{ item.store.name }}</strong>
@@ -237,6 +277,11 @@ li { max-width:none;margin:0;border-radius:0;border-width:0 0 1px 0;flex-wrap:wr
 li:first-child { border-radius:10px 10px 0 0 }
 li:last-child { border-radius:0 0 10px 10px }
 li div { flex:1;min-width:160px }
+.regions { margin:0;padding:0 }
+h3 { font-size:18px;margin:24px 0 8px }
+.regions strong,.region-shops button { overflow-wrap:anywhere }
+.region-shops { flex-basis:100% }
+.region-shops button { margin:8px 12px 0 0;max-width:100% }
 li strong { min-width:160px }
 small { display:block;margin-top:3px;color:#60677d }
 small:empty { display:none }

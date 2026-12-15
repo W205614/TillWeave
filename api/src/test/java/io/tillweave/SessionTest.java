@@ -921,6 +921,36 @@ class SessionTest {
     @Nested
     @DirtiesContext(classMode=DirtiesContext.ClassMode.BEFORE_CLASS)
     class DailyAndPeriodReports {
+        private void verifyRanks(String select,String day,String p2) throws Exception {
+            var json = new JsonMapper();
+            var reader = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+            assertEquals(204,send(reader,"login","username=region_reader&password="+password,csrf(reader)).statusCode());
+            assertEquals(200,send(reader,select,"",csrf(reader)).statusCode());
+            var ranks = json.readTree(send(reader,day+"08",null,null).body()).get("regions");
+            assertNotNull(ranks);
+            assertEquals(3,ranks.size());
+            // 499.99 / 500 and 500 / 500 both display 100.00%, but only the latter ties PAIR.
+            for (int i=0;i<3;i++) {
+                assertEquals(java.util.List.of("PAIR","TIE","NEAR").get(i),ranks.get(i).get("region").get("code").asString());
+                assertEquals(i==2?3:1,ranks.get(i).get("rank").asInt());
+                assertEquals("100.00",ranks.get(i).get("summary").get("progress").get("rate").asString());
+            }
+            var combined = ranks.get(0).get("summary").get("progress");
+            assertEquals("1500.00",combined.get("actual").asString());
+            assertEquals("1500.00",combined.get("target").asString());
+            assertEquals("0.00",combined.get("difference").asString());
+            var unassigned = json.readTree(send(reader,day+"11",null,null).body()).get("regions");
+            var unknown = unassigned.get(unassigned.size()-1);
+            assertTrue(unknown.get("region").isNull());
+            assertTrue(unknown.get("rank").isNull());
+            assertEquals(1,unknown.get("summary").get("progress").get("unresolved").asInt());
+            for (var suffix : java.util.List.of("09","10","08&store="+p2)) {
+                var rows = json.readTree(send(reader,day+suffix,null,null).body()).get("regions");
+                assertFalse(rows.isEmpty());
+                for (var row : rows) assertTrue(row.get("rank").isNull());
+            }
+        }
+
         @Test
         void periodReports() throws Exception {
             assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
@@ -930,10 +960,10 @@ class SessionTest {
             var json = new JsonMapper();
             try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"),"tw_migrate","");
                  var seed = db.prepareStatement("""
-                     update tw.account set password_hash=? where login in ('period_reader','period_manager')
+                     update tw.account set password_hash=? where login in ('period_reader','period_manager','region_reader')
                      """)) {
                 seed.setString(1,encoder.encode(password));
-                assertEquals(2,seed.executeUpdate());
+                assertEquals(3,seed.executeUpdate());
                 String login = "username=period_reader&password="+password;
                 assertEquals(204,send("login",login,csrf()).statusCode());
                 var scope = json.readTree(send(select,"",csrf()).body());
@@ -946,6 +976,7 @@ class SessionTest {
                 var month = query.replace("WEEK","MONTH");
                 var calendar = crossMonth(path,select,login,query,p1,p2);
                 var day = path+"?period=DAY&day=2026-12-";
+                verifyRanks(select,day,p2);
                 var pair = json.readTree(send(day+"08",null,null).body());
                 var result = pair.get("total").get("progress");
                 assertEquals("100.00",result.get("rate").asString());
@@ -995,14 +1026,22 @@ class SessionTest {
                 assertFalse(reduced.body().contains(p3));
                 assertFalse(reduced.body().contains("周期店P3"));
                 assertEquals("90.00",json.readTree(reduced.body()).get("total").get("progress").get("rate").asString());
+                var subset = json.readTree(reduced.body()).get("regions");
+                var limited = subset.get(subset.size()-1);
+                assertEquals("PAIR",limited.get("region").get("code").asString());
+                assertTrue(limited.get("limited").asBoolean());
+                assertTrue(limited.get("rank").isNull());
+                assertEquals(1,limited.get("stores").size());
                 var future = json.readTree(send(path+"?period=DAY&day=2099-12-08&store="+p2,null,null).body());
                 assertTrue(future.get("cutoff").isNull());
+                assertTrue(future.get("regions").get(0).get("rank").isNull());
                 assertTrue(future.get("total").get("progress").isNull());
                 assertEquals("250.00",future.get("total").get("plan").get("target").asString());
                 var manager = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
                 assertEquals(204,send(manager,"login","username=period_manager&password="+password,csrf(manager)).statusCode());
                 assertEquals(200,send(manager,select,"",csrf(manager)).statusCode());
                 var own = json.readTree(send(manager,day+"08",null,null).body());
+                assertTrue(own.get("regions").isEmpty());
                 assertEquals(1,own.get("stores").size());
                 assertEquals(p2,own.get("stores").get(0).get("store").get("id").asString());
                 assertEquals(404,send(manager,query,null,null).statusCode());
