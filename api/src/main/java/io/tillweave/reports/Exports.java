@@ -23,10 +23,12 @@ import org.springframework.web.server.ResponseStatusException;
 class Exports {
     private final TenantAccess access;
     private final Snapshots snapshots;
+    private final PeriodFrames periods;
 
-    Exports(TenantAccess access, Snapshots snapshots) {
+    Exports(TenantAccess access, Snapshots snapshots, PeriodFrames periods) {
         this.access = access;
         this.snapshots = snapshots;
+        this.periods = periods;
     }
 
     @PostMapping("/api/companies/{company}/exports/{trace}")
@@ -43,9 +45,26 @@ class Exports {
         var allowed = access.stores(member).stream().map(TenantAccess.Store::id).collect(Collectors.toSet());
         if (!allowed.containsAll(entry.stores())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         access.audit(member.id(),"OVERVIEW_EXPORTED",trace);
+        return attachment(trace,entry.csv());
+    }
+
+    @PostMapping("/api/companies/{company}/periods/{trace}/export")
+    @Transactional
+    ResponseEntity<byte[]> period(@PathVariable UUID company, @PathVariable UUID trace,
+                                  Principal user, HttpSession session) {
+        var member = access.current(session,user,company);
+        member.require("HQ","REGION","MANAGER","ANALYST");
+        if (!member.canExport()) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        var frame = periods.read(trace,company,member,access.stores(member));
+        if (!snapshots.accepts(frame.report().stores().size())) throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE);
+        access.audit(member.id(),"PERIOD_EXPORTED",trace);
+        return attachment(trace,PeriodCsv.write(frame));
+    }
+
+    private ResponseEntity<byte[]> attachment(UUID trace, byte[] contents) {
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
             .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"tillweave-"+trace+".csv\"")
-            .cacheControl(CacheControl.noStore()).body(entry.csv());
+            .cacheControl(CacheControl.noStore()).body(contents);
     }
 
     @Component
@@ -77,7 +96,7 @@ class Exports {
         }
     }
 
-    private static String text(String value) {
+    static String text(String value) {
         String clean = value.stripLeading();
         boolean prefix = !clean.isEmpty() && "=+-@＝＋－＠".indexOf(clean.charAt(0))>=0;
         return "\"" + (prefix ? "\t" : "") + value.replace("\"","\"\"") + "\"";

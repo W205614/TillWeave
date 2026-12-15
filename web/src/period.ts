@@ -13,7 +13,7 @@ export interface RegionRow {
   region:Store|null; stores:string[]; summary:Summary; rank:number|null; limited:boolean
 }
 export interface Report {
-  regions:RegionRow[]
+  regions:RegionRow[]; canExport:boolean; definition:number; zone:string
   trace:string; generated:string; today:string; period:Period; start:string; end:string; cutoff:string|null
   authorized:Store[]; total:Summary; stores:{store:Store;summary:Summary}[]
 }

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 
 test('周期报表按周跨月，保留日历和时段下钻条件', { tag:'@period' }, async ({ page }) => {
@@ -133,4 +134,61 @@ test('授权区域按精确达成率并列跳号，返回保留原区域', { tag
   await expect(rows.first()).toContainText('不参评')
   await expect(rows.first()).toContainText('仅授权范围')
   await expect(rows.first()).not.toContainText('周期店P3')
+})
+
+
+test('周期报表按原快照导出，更正后保留旧金额和版本', { tag:'@period' }, async ({page,browser})=>{
+  const button = name=>page.getByRole('button',{name,exact:true})
+  async function login(tab,user) {
+    await tab.goto('/')
+    await tab.getByLabel('账号').fill(user)
+    await tab.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
+    await tab.getByRole('button',{name:'登录'}).click()
+    await tab.getByRole('button',{name:'分段营业'}).click()
+  }
+  await login(page,'daily_reader')
+  await button('周期报表').click()
+  await page.getByLabel('周期日期').fill('2026-12-08')
+  await button('查询报表').click()
+  const shop = page.locator('.period-report li').filter({hasText:'D1 · 分店1'}).first()
+  await expect(shop).toContainText('¥1,650.00')
+  const id = async ()=>(await page.locator('.period-total small').innerText()).split('查询编号 ')[1]
+  const before = await id()
+  const download = async ()=>{
+    const event = page.waitForEvent('download')
+    await button('导出周期 CSV').click()
+    return readFile(await (await event).path(),'utf8')
+  }
+  const ops = await browser.newPage()
+  await login(ops,'daily_peer')
+  await ops.getByLabel('导入门店').selectOption({label:'分店1 · D1'})
+  const start = '2026-12-08T10:00:00+08:00', end = '2026-12-08T14:00:00+08:00'
+  const files = [
+    {file:'payment-1.csv',rows:1,amount_fen:99000},
+    {file:'refund-1.csv',rows:1,amount_fen:10000}
+  ]
+  const manifest = {batch:'lunch-10',revision:2,store:'D1',source:'cashier',start,end,deadline:end,files}
+  await ops.getByLabel('选择清单和分片').setInputFiles([
+    {name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(manifest))},
+    {name:files[0].file,mimeType:'text/csv',buffer:Buffer.from('order_id,payment_id,paid_at,amount_fen\nlunch,lunch-payment,2026-12-08T10:30:00+08:00,99000\n')},
+    {name:files[1].file,mimeType:'text/csv',buffer:Buffer.from('order_id,refund_id,refunded_at,amount_fen\nlunch,lunch-refund,2026-12-08T10:30:00+08:00,10000\n')}
+  ])
+  await ops.getByRole('button',{name:'提交导入'}).click()
+  await expect(ops.locator('article').first()).toContainText('发布完成',{timeout:15000})
+  await ops.close()
+  const old = await download()
+  const day = (csv,code)=>csv.split('\r\n').find(line=>line.includes(',门店日,') && line.includes(',"'+code+'",'))
+  expect(day(old,'D1')).toContain(before)
+  expect(day(old,'D1')).toContain(',1650.00,COMPLETE,')
+  expect(day(old,'D9')).toContain(',-5.00,COMPLETE,')
+  expect(day(old,'D10')).toContain(',0.00,COMPLETE,')
+  expect(day(old,'D2')).toContain(',,PARTIAL,')
+  await button('查询报表').click()
+  await expect(shop).toContainText('¥1,640.00')
+  const updated = await download()
+  expect(updated).not.toContain(before)
+  expect(day(updated,'D1')).toContain(await id())
+  expect(day(updated,'D1')).toContain(',1640.00,COMPLETE,')
+  const lunch = csv=>day(csv,'D1').match(/10:00:00.+?ELIGIBLE 纳入 ([\da-f-]{36})/)[1]
+  expect(lunch(updated)).not.toBe(lunch(old))
 })

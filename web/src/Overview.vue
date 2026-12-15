@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { request, RequestError, type Scope } from './api'
+import { downloadCsv, request, RequestError, type Scope } from './api'
 import DailyTargets from './DailyTargets.vue'
 import TaskBoard from './TaskBoard.vue'
 import FollowUp from './FollowUp.vue'
@@ -57,24 +57,13 @@ async function download() {
   exporting.value = true
   error.value = ''
   try {
-    const { token } = await request<{ token: string }>('csrf')
-    const response = await fetch(`/api/companies/${scope.company}/exports/${selectedReport.trace}`, {
-      method: 'POST', headers: { 'X-CSRF-TOKEN':token }, cache:'no-store'
-    })
-    if (response.status === 404) {
-      if (report.value === selectedReport) error.value = '导出范围或快照已失效，请重新查询'
-      return
-    }
-    if (!response.ok) throw new RequestError(response.status)
-    const file = await response.blob()
-    if (report.value !== selectedReport) return
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(file)
-    link.download = `TillWeave-${selectedReport.day}.csv`
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    await downloadCsv(`companies/${scope.company}/exports/${selectedReport.trace}`,
+      `TillWeave-${selectedReport.day}.csv`,()=>report.value===selectedReport)
   } catch (e) {
     if (e instanceof RequestError && [401,403].includes(e.status)) emit('expired')
+    else if (e instanceof RequestError && e.status===404) {
+      if (report.value===selectedReport) error.value = '导出范围或快照已失效，请重新查询'
+    }
     else error.value = '导出失败，请重试'
   } finally {
     exporting.value = false
