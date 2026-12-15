@@ -5,11 +5,11 @@ import { money, shanghaiTime, type Published } from './report'
 
 import { status, state, label, type Window, type Details } from './daily'
 
-const props = defineProps<{scope:Scope;store?:string;day?:string}>()
+const props = defineProps<{scope:Scope;store?:string;day?:string;snapshot?:Details}>()
 const emit = defineEmits<{ expired:[]; back:[]; choose:[item:Published,store:string] }>()
 const day = ref(props.day || shanghaiTime(new Date().toISOString()).slice(0,10))
 const location = ref(props.store || props.scope.stores[0]?.id || '')
-const data = ref<Details>()
+const data = ref(props.snapshot)
 const busy = ref(false)
 const error = ref('')
 let active = true
@@ -35,7 +35,7 @@ function inspect(w:Window) {
   emit('choose',{source:d.source!,day:d.day,start:shanghaiTime(w.start).slice(11),
     end:shanghaiTime(w.end).slice(11),stores:1},d.store.id)
 }
-onMounted(load)
+onMounted(()=>{ if (!props.snapshot) load() })
 onUnmounted(() => {active=false})
 </script>
 
@@ -45,7 +45,8 @@ onUnmounted(() => {active=false})
       <h2>门店日报</h2>
       <button class="switch" @click="emit('back')">返回</button>
     </header>
-    <form @submit.prevent="load" @input="data=undefined">
+    <p v-if="snapshot">此处保留报表快照。查看时段会核对当前权限并展示最新发布数据。</p>
+    <form v-else @submit.prevent="load" @input="data=undefined">
       <label>日报日期（北京时间）
         <input v-model="day" type="date" min="0002-01-01" max="9999-12-31" :disabled="busy" required>
       </label>
