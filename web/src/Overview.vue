@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, shallowRef, triggerRef } from 'vue'
+import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope } from './api'
+import FollowUp from './FollowUp.vue'
 import DeclineHistory from './DeclineHistory.vue'
 import { conclusions, progress, money, stamp, status, type Report, type Row } from './report'
 import Investigation from './Investigation.vue'
@@ -25,10 +26,10 @@ const guide = ref(false)
 const exporting = ref(false)
 let pending: AbortController | undefined
 
-function updateStatus(status:string) {
-  if (decline.value?.alert) {
-    decline.value.alert.status = status
-    triggerRef(report)
+function updateStatus(status:string, owner:string|null) {
+  if (decline.value?.alert && report.value) {
+    Object.assign(decline.value.alert, {status,owner})
+    report.value = {...report.value,rows:report.value.rows.slice()}
   }
 }
 
@@ -129,6 +130,7 @@ onUnmounted(() => {
         <span>{{ report.start.slice(0,5) }}–{{ report.end.slice(0,5) }} · 北京时间 · {{ report.source }}</span>
         <button class="metric-link" @click="guide=true">指标中心</button>
       </div>
+      <FollowUp :rows="report.rows" @open="decline=$event"/>
       <MetricGuide v-if="guide" :company="scope.company" :definition="report.definition"
                    @close="guide=false" @expired="emit('expired')"/>
       <template v-if="report.current && report.baseline">

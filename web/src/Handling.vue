@@ -14,7 +14,7 @@ interface Timeline {
 const {company, alert, store, day, start} = defineProps<{
   company:string; alert:Alert; store:string; day:string; start:string
 }>()
-const emit = defineEmits<{expired:[]; refresh:[]; updated:[status:string]}>()
+const emit = defineEmits<{expired:[]; refresh:[]; updated:[status:string,owner:string|null]}>()
 const path = `companies/${company}/declines/${alert.id}/handling`
 const abort = new AbortController()
 const data = ref<Timeline>()
@@ -59,7 +59,7 @@ async function read(older=false) {
     if (older && data.value) data.value.entries.push(...result.entries)
     else {
       data.value = result
-      emit('updated',state.value)
+      emit('updated',state.value,latest.value ? name(latest.value.owner) : null)
     }
   } catch (e) { fail(e) }
   finally { busy.value = false }
