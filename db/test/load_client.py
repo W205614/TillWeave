@@ -32,6 +32,7 @@ def query(client, name, route, post=False, **params):
 
 def report(client, label=""):
     overview = query(client, label+"overview", FIRST+"/overview", source="load").json()
+    assert overview["phase"] == "ended" and overview["day"] == "2026-11-30"
     assert overview["current"]["net"] == "20000.00" and overview["current"]["orders"] == 1000
     assert overview["difference"] == "0.00" and overview["comparable"] == 10
     return overview
@@ -42,6 +43,7 @@ def inspect(client, label="", index=0):
     details = query(client, label+"drill", FIRST+"/stores/"+row["store"]["id"]+"/investigation",
                     current=row["current"]["version"], baseline=row["baseline"]["version"]).json()
     assert details["paidChange"] == "0.00" and len(details["products"]) == 2
+    assert all(p["label"] and p["category"] for p in details["products"])
     assert not details["stale"]
 
 
@@ -115,10 +117,17 @@ if __name__ == "__main__":
     inspect(clients[0], "first_")
     for _ in range(20):
         inspect(clients[0], "single_")
-    versions = [row["version"] for page in range(30) for row in
-                clients[11].get(FIRST+"/recomputations", params={"page": page}).raise_for_status().json()[:20]
-                if row["source"] == "load"]
-    assert len(versions) == 600
+    # Newer demo windows sort before the load fixtures. Row 21 only signals a next page.
+    versions = []
+    page = 0
+    while len(versions) < 600:
+        rows = clients[11].get(FIRST+"/recomputations", params={"page": page}).raise_for_status().json()
+        versions.extend(row["version"] for row in rows[:20] if row["source"] == "load")
+        if len(rows) <= 20:
+            break
+        page += 1
+    versions = versions[:600]
+    assert len(set(versions)) == 600
     summarize()
     start = monotonic()
     end = start+600

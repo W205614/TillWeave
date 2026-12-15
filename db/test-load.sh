@@ -21,11 +21,16 @@ BEGIN;
 INSERT INTO tw.store(tenant_id,region_id,code,name)
 SELECT tenant_id,region_id,'S'||n,'S'||n FROM tw.region CROSS JOIN generate_series(3,10) n
 WHERE tenant_id='a0000000-0000-0000-0000-000000000001' AND code='E';
+-- Use the 90 days immediately before the demo calendar, with the same product catalog.
+INSERT INTO tw.sku_version(tenant_id,sku_id,effective_at,name,category,on_sale)
+SELECT tenant_id,sku_id,'2026-09-02 00:00+08',name,category,on_sale
+FROM tw.sku_version
+WHERE tenant_id='a0000000-0000-0000-0000-000000000001' AND effective_at='2026-12-01 00:00+08';
 INSERT INTO tw.store_calendar
 SELECT s.tenant_id,store_id,date '2026-12-08'+n,1,s.region_id,
        ARRAY[tstzrange('2026-12-08 10:00+08'::timestamptz+n*interval '1 day',
                        '2026-12-08 22:00+08'::timestamptz+n*interval '1 day')]
-FROM tw.store s JOIN tw.region r USING(tenant_id,region_id) CROSS JOIN generate_series(8,97) n
+FROM tw.store s JOIN tw.region r USING(tenant_id,region_id) CROSS JOIN generate_series(-97,-8) n
 WHERE tenant_id='a0000000-0000-0000-0000-000000000001' AND r.code='E';
 INSERT INTO tw.member(tenant_id,account_id,role,can_recompute)
 SELECT 'b0000000-0000-0000-0000-000000000002',account_id,'DATA',true FROM tw.account WHERE login='operator';
