@@ -59,6 +59,42 @@ class SessionTest {
     }
 
     @Test
+    void recomputeWithinCurrentGrant() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String company = "a0000000-0000-0000-0000-000000000001";
+        var json = new JsonMapper();
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var add = db.prepareStatement("insert into tw.account(login,password_hash) values ('ops',?)");
+             var seed = db.createStatement()) {
+            add.setString(1,encoder.encode(password));
+            add.executeUpdate();
+            seed.executeUpdate("""
+                insert into tw.member(tenant_id,account_id,role,can_recompute)
+                select tenant_id,account_id,'DATA',true from tw.tenant cross join tw.account
+                where login='ops' and name='甲企业'
+                """);
+            seed.executeUpdate("""
+                insert into tw.store_grant select tenant_id,account_id,store_id
+                from tw.store cross join tw.account where code='B' and login='ops'
+                """);
+            assertEquals(204,send("login","username=ops&password="+password,csrf()).statusCode());
+            assertEquals(200,send("session/companies/"+company,"",csrf()).statusCode());
+            String path = "companies/"+company+"/recomputations";
+            var versions = json.readTree(send(path,null,null).body());
+            assertEquals(2,versions.size());
+            String ticket = path+"/"+versions.get(0).get("version").asString();
+            assertEquals(404,send(path+"/"+UUID.randomUUID(),"",csrf()).statusCode());
+            var first = send(ticket,"",csrf());
+            assertEquals(202,first.statusCode(),first.body());
+            assertEquals(first.body(),send(ticket,"",csrf()).body());
+            assertEquals("queued",json.readTree(first.body()).get("state").asString());
+            seed.executeUpdate("update tw.member set can_recompute=false where role='DATA'");
+            assertEquals(403,send(ticket,"",csrf()).statusCode());
+            assertEquals(403,send(path,null,null).statusCode());
+        }
+    }
+
+    @Test
     void delegateAndRevoke() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
         String first = "a0000000-0000-0000-0000-000000000001";

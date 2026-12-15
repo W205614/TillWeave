@@ -17,5 +17,5 @@ export async function post<T>(path: string, body?: URLSearchParams): Promise<T> 
 
 export interface Company { id: string; name: string }
 export interface Store extends Company { code: string }
-export interface Scope { company: string; role: string; stores: Store[] }
+export interface Scope { company: string; role: string; stores: Store[]; canRecompute: boolean }
 export interface Account { login: string; accountId: string }

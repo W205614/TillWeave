@@ -89,6 +89,27 @@ test('店长仅导出授权门店并保护公式型名称', async ({ page }) => 
   await file.saveAs('test-results/manager.csv')
 })
 
+for (const width of [1440,390]) {
+  test(`独立重算权与任务状态 ${width}`, async ({ page }) => {
+    await page.setViewportSize({width,height:844})
+    await page.goto('/')
+    await page.getByLabel('账号').fill('operator')
+    await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
+    await page.getByRole('button', { name:'登录' }).click()
+    await page.getByRole('button', { name:'甲企业' }).click()
+    await expect(page.locator('article')).toHaveCount(2)
+    await expect(page.locator('article').first()).toContainText('B 店')
+    await expect(page.getByText('A 店')).toHaveCount(0)
+    const queue = page.waitForResponse(r => r.url().includes('/recomputations/') && r.request().method()==='POST')
+    await page.getByRole('button', { name:'重算', exact:true }).first().click()
+    expect((await queue).status()).toBe(202)
+    await expect(page.getByRole('button',{ name:'刷新' })).toBeEnabled()
+    await expect(page.getByRole('status')).toContainText('重算完成',{timeout:12000})
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await page.screenshot({ path:`test-results/recompute-${width}.png` })
+  })
+}
+
 test('补齐后两期同时纳入 B 店', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('账号').fill('viewer')

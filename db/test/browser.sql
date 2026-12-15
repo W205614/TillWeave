@@ -17,3 +17,11 @@ WHERE code='C' AND login='exporter';
 INSERT INTO tw.store_grant
 SELECT tenant_id,account_id,store_id FROM tw.store CROSS JOIN tw.account
 WHERE code='C' AND login='exporter';
+
+INSERT INTO tw.account(login,password_hash) VALUES ('operator',public.crypt(:'test_password',public.gen_salt('bf',10)));
+INSERT INTO tw.member(tenant_id,account_id,role,can_recompute)
+SELECT tenant_id,account_id,'DATA',true FROM tw.store CROSS JOIN tw.account
+WHERE code='B' AND login='operator';
+INSERT INTO tw.store_grant
+SELECT tenant_id,account_id,store_id FROM tw.store CROSS JOIN tw.account
+WHERE code='B' AND login='operator';
