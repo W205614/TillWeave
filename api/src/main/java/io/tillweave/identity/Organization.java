@@ -55,16 +55,16 @@ class Organization {
 
     @GetMapping("/stale-windows")
     List<Pending> pending(@PathVariable UUID company, Principal user, HttpSession session,
-                          @RequestParam UUID store, @RequestParam(defaultValue="0") int page) {
+                          @RequestParam(required=false) UUID store, @RequestParam(defaultValue="0") int page) {
         access.current(session,user,company).require("ADMIN");
         if (page<0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         return db.sql("""
             select s.code,m.source,m.starts_at,m.ends_at,m.definition
             from tw.latest_metric m join tw.store s using(tenant_id,store_id)
             join tw.region r using(tenant_id,region_id)
-            where m.store_id=? and m.stale and s.active and r.active
-            order by m.starts_at desc,m.ends_at,m.source,m.definition limit 21 offset ?
-            """).params(store,20L*page)
+            where (?::uuid is null or m.store_id=?) and m.stale and s.active and r.active
+            order by m.starts_at desc,m.ends_at,m.source,m.definition,s.code limit 21 offset ?
+            """).params(store,store,20L*page)
             .query((rs,i) -> new Pending(rs.getString(1),rs.getString(2),rs.getObject(3,OffsetDateTime.class),
                 rs.getObject(4,OffsetDateTime.class),rs.getInt(5))).list();
     }
