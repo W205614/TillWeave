@@ -13,7 +13,7 @@ with psycopg.connect(autocommit=True) as conn:
     tenant = UUID("a0000000-0000-0000-0000-000000000001")
     for code in ["A", "B"] + [f"S{i}" for i in range(3, 11)]:
         with tempfile.TemporaryDirectory() as tmp:
-            for offset in range(8, 98):
+            for offset in range(-97, -7):  # Sep 2 through Nov 30, before the demo calendar
                 delivery(Path(tmp), code, offset, 100, (10, 14, 6))
             windows = load(conn, Path(tmp), tenant, {code}, "load")
             publish(conn, tenant, calculate(conn, tenant, windows))
