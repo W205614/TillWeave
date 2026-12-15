@@ -49,7 +49,10 @@ class SessionSecurity {
                 .authenticationEntryPoint((req, res, error) -> res.setStatus(401))
                 .accessDeniedHandler((req, res, error) -> res.setStatus(403)))
             .formLogin(form -> form.loginPage("/api/login").loginProcessingUrl("/api/login")
-                .successHandler((req, res, auth) -> res.setStatus(204))
+                .successHandler((req, res, auth) -> {
+                    req.getSession().removeAttribute("company");
+                    res.setStatus(204);
+                })
                 .failureHandler((req, res, error) -> res.setStatus(401)))
             .logout(logout -> logout.logoutUrl("/api/logout")
                 .logoutSuccessHandler((req, res, auth) -> res.setStatus(204)))

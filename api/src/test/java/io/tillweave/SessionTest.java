@@ -51,6 +51,61 @@ class SessionTest {
     }
 
     @Test
+    void membershipAndSwitch() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String first = "a0000000-0000-0000-0000-000000000001";
+        String second = "b0000000-0000-0000-0000-000000000002";
+        String route = "session/companies/";
+        String scope = "companies/" + first + "/scope";
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var add = db.prepareStatement("insert into tw.account(login,password_hash) values ('reader',?)");
+             var seed = db.createStatement()) {
+            add.setString(1,encoder.encode(password));
+            add.executeUpdate();
+            seed.executeUpdate("""
+                insert into tw.member(tenant_id,account_id,role)
+                select tenant_id,account_id,'HQ' from tw.tenant cross join tw.account
+                where login='reader' and name in ('甲企业','乙企业')
+                """);
+            seed.executeUpdate("""
+                insert into tw.region_grant select tenant_id,account_id,region_id
+                from tw.region cross join tw.account where code='E' and login='reader'
+                and tenant_id='a0000000-0000-0000-0000-000000000001'
+                """);
+            seed.executeUpdate("""
+                insert into tw.store_grant select tenant_id,account_id,store_id
+                from tw.store cross join tw.account where code='A' and login='reader'
+                and tenant_id='b0000000-0000-0000-0000-000000000002'
+                """);
+            assertEquals(204, send("login","username=reader&password=" + password,csrf()).statusCode());
+            var json = new JsonMapper();
+            assertEquals(2, json.readTree(send("companies",null,null).body()).size());
+            assertEquals(403, send(scope,null,null).statusCode());
+            var a = json.readTree(send(route+first,"",csrf()).body()).get("stores");
+            assertEquals(2, a.size());
+            assertEquals("A", a.get(0).get("code").asString());
+            assertEquals("B", a.get(1).get("code").asString());
+            assertEquals(403, send(route+UUID.randomUUID(),"",csrf()).statusCode());
+            assertEquals(200, send(scope,null,null).statusCode());
+            var b = json.readTree(send(route+second,"",csrf()).body()).get("stores");
+            assertEquals(1, b.size());
+            assertNotEquals(a.get(0).get("id"),b.get(0).get("id"));
+            assertEquals(403, send(scope,null,null).statusCode());
+            seed.executeUpdate("""
+                update tw.member set active=false where tenant_id='b0000000-0000-0000-0000-000000000002'
+                and account_id=(select account_id from tw.account where login='reader')
+                """);
+            assertEquals(403, send("companies/"+second+"/scope",null,null).statusCode());
+            assertEquals(1, json.readTree(send("companies",null,null).body()).size());
+            assertEquals(200, send(route+first,"",csrf()).statusCode());
+            seed.executeUpdate("""
+                delete from tw.region_grant where account_id=(select account_id from tw.account where login='reader')
+                """);
+            assertEquals(0, json.readTree(send(scope,null,null).body()).get("stores").size());
+        }
+    }
+
+    @Test
     void platformOnlyProvisioning() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
         try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "")) {
