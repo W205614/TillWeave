@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError, type Scope } from './api'
+import DailyTargets from './DailyTargets.vue'
 import TaskBoard from './TaskBoard.vue'
 import FollowUp from './FollowUp.vue'
 import DeclineHistory from './DeclineHistory.vue'
@@ -166,6 +167,7 @@ onUnmounted(() => {
       <button class="switch export" v-if="report?.canExport" @click="download" :disabled="exporting">导出 CSV</button>
       <button class="filter-toggle" :aria-expanded="filters" @click="filters = !filters">筛选</button>
     </header>
+    <DailyTargets v-if="scope.canPublishTargets" :scope="scope" @expired="emit('expired')"/>
     <TaskBoard ref="board" :scope="scope" @expired="emit('expired')" @updated="updateStatus"/>
     <div class="shortcuts">
       <button class="switch" :disabled="loading" @click="daily=true">门店日报</button>

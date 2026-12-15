@@ -33,7 +33,7 @@ def configure():
         """, (TENANT,))
         db.execute("""
             INSERT INTO tw.store(tenant_id,region_id,code,name,statistics_start)
-            SELECT %s,%s,'D'||n,'分店'||n,'2026-12-01' FROM generate_series(1,10) n
+            SELECT %s,%s,'D'||n,'分店'||n,'2026-12-01' FROM generate_series(1,12) n
         """, (TENANT,region))
         db.execute("""
             INSERT INTO tw.region_grant SELECT %s,account_id,%s FROM tw.account WHERE login='daily_reader'
@@ -51,6 +51,22 @@ def configure():
             SELECT tenant_id,store_id,1,'2026-12-01','cashier','NONE',account_id
             FROM tw.store CROSS JOIN tw.account WHERE tenant_id=%s AND code NOT IN ('D5','D6','D7')
               AND login='daily_admin'
+        """, (TENANT,))
+
+        new_region, = db.execute("""
+            INSERT INTO tw.region(tenant_id,code,name) VALUES (%s,'TRANSFER','新区') RETURNING region_id
+        """, (TENANT,)).fetchone()
+        db.execute("""
+            UPDATE tw.store SET region_id=%s WHERE tenant_id=%s AND code='D2'
+        """, (new_region,TENANT))
+        db.execute("""
+            INSERT INTO tw.region_grant SELECT %s,account_id,%s FROM tw.account WHERE login='daily_reader'
+        """, (TENANT,new_region))
+        db.execute("""
+            INSERT INTO tw.store_calendar(tenant_id,store_id,business_date,revision,region_id,shift_hours)
+            SELECT tenant_id,store_id,'2099-12-08',1,region_id,
+                   ARRAY[tstzrange('2099-12-08 10:00+08','2099-12-09 00:00+08')]
+            FROM tw.store WHERE tenant_id=%s AND code='D1'
         """, (TENANT,))
 
 
@@ -90,4 +106,10 @@ if __name__ == "__main__":
         windows.append(deliver(conn,"D9",17,21,"empty",0,0))
         windows.append(deliver(conn,"D10",10,14,"empty1",0,0))
         windows.append(deliver(conn,"D10",17,21,"empty2",0,0))
+        windows.append(deliver(conn,"D11",10,14,"morning",0,0))
+        windows.append(deliver(conn,"D11",17,21,"evening",0,0))
+        windows.append(deliver(conn,"D11",10,21,"spans-break",0,0))
+        windows.append(deliver(conn,"D12",10,14,"morning",100000,10000))
+        windows.append(deliver(conn,"D12",17,21,"evening",80000,5000))
+        windows.append(deliver(conn,"D12",17,19,"double-count",0,0))
         publish(conn,TENANT,calculate(conn,TENANT,windows))

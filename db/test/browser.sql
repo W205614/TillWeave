@@ -59,3 +59,11 @@ INSERT INTO tw.account(login,password_hash) VALUES ('organizer',public.crypt(:'t
 INSERT INTO tw.member(tenant_id,account_id,role)
 SELECT tenant_id,account_id,'ADMIN' FROM tw.tenant CROSS JOIN tw.account
 WHERE name IN ('甲企业','乙企业') AND login='organizer';
+
+INSERT INTO tw.account(login,password_hash) VALUES ('publisher',public.crypt(:'test_password',public.gen_salt('bf',10)));
+INSERT INTO tw.member(tenant_id,account_id,role,can_publish_targets)
+SELECT tenant_id,account_id,'HQ',true FROM tw.tenant CROSS JOIN tw.account
+WHERE name='目标企业' AND login='publisher';
+INSERT INTO tw.store_grant
+SELECT tenant_id,account_id,store_id FROM tw.store JOIN tw.member USING(tenant_id)
+JOIN tw.account USING(account_id) WHERE login='publisher';

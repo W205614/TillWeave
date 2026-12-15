@@ -65,7 +65,7 @@ onUnmounted(() => {active=false})
     <p v-else-if="busy">读取中…</p>
     <article v-else-if="data">
       <strong>{{ data.day }}　{{ data.store.code }} · {{ data.store.name }}</strong>
-      <p>当日区域 {{ data.region?.name ?? '待核' }}　日历修订 {{ data.calendarRevision ?? '待核' }}　统计起始日 {{ data.statisticsStart ?? '待核' }}</p>
+      <p>当日区域 {{ data.region?.name ?? '待核' }}　日历修订 {{ data.calendarRevision ?? '待核' }}　<span>统计起始日 {{ data.statisticsStart ?? '待核' }}</span></p>
       <p>主来源 {{ data.source ?? '未配置' }} <span v-if="data.sourceVersion">· 版本 {{ data.sourceVersion }}</span></p>
       <div class="result" :class="{complete:data.status==='COMPLETE'}">
         <strong>{{ status[data.status] }}</strong>
@@ -101,6 +101,7 @@ select { width:100%;background:white;padding:13px;border:1px solid #c9cddd;borde
 form button { width:auto;margin:0;padding:14px 20px }
 article { background:white;border:1px solid #e2e5f0;border-radius:12px;padding:20px }
 article p { margin:8px 0;font-size:14px }
+article p span { display:inline-block }
 .result { margin:16px 0;background:#fff5df;padding:16px;color:#845105;border-radius:8px }
 .complete { background:#eeedff;color:#403dcc }
 small { display:block;margin-top:4px }

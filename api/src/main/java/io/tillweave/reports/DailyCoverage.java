@@ -70,10 +70,11 @@ class DailyCoverage {
                    case
                      when m.stale or v.primary_version is distinct from d.source_version then 'STALE'
                      when m.ends_at>current_timestamp then 'ONGOING'
-                     when not d.open_hours @> tstzrange(m.starts_at,m.ends_at,'[)') then 'OUTSIDE'
                      when m.result#>>'{sources,payment,posted}' is distinct from 'true'
                        or m.result#>>'{sources,refund,posted}' is distinct from 'true' then 'INCOMPLETE'
-                     when w.version_id is null or m.result->'exclusions' is distinct from '[]'::jsonb then 'UNRECONCILED'
+                     when w.version_id is null then 'UNRECONCILED'
+                     when not d.open_hours @> tstzrange(m.starts_at,m.ends_at,'[)') then 'OUTSIDE'
+                     when m.result->'exclusions' is distinct from '[]'::jsonb then 'UNRECONCILED'
                      else 'ELIGIBLE'
                    end state,
                    m.result->>'paid_fen' paid,m.result->>'refund_fen' refund,
@@ -129,14 +130,17 @@ class DailyCoverage {
         var covered = new ArrayList<Interval>();
         var states = EnumSet.noneOf(State.class);
         boolean overlap = false;
+        Instant lastEnd = null;
         for (Candidate w : windows) {
             states.add(w.state());
+            // Even an unusable overlapping publication must be explicitly excluded.
+            if (lastEnd!=null && w.start().isBefore(lastEnd)) overlap = true;
+            if (lastEnd==null || w.end().isAfter(lastEnd)) lastEnd = w.end();
             if (w.state()!=State.ELIGIBLE) continue;
             if (covered.isEmpty() || w.start().isAfter(covered.getLast().end())) {
                 covered.add(new Interval(w.start(),w.end()));
             } else {
                 var last = covered.getLast();
-                overlap |= w.start().isBefore(last.end());
                 if (w.end().isAfter(last.end())) covered.set(covered.size()-1,new Interval(last.start(),w.end()));
             }
         }
@@ -161,8 +165,8 @@ class DailyCoverage {
         else if (h.source()==null) status = Status.NO_SOURCE;
         else if (states.contains(State.STALE)) status = Status.STALE;
         else if (h.asOf().isBefore(h.expected().getLast().end())) status = Status.ONGOING;
-        else if (overlap) status = Status.OVERLAP;
         else if (states.contains(State.UNRECONCILED)) status = Status.UNRECONCILED;
+        else if (overlap) status = Status.OVERLAP;
         else if (!gaps.isEmpty()) status = Status.PARTIAL;
         else status = Status.COMPLETE;
 
