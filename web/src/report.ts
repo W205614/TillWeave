@@ -25,6 +25,8 @@ export interface Row {
 }
 
 export interface Report {
+  canExport: boolean
+  overLimit: boolean
   trace: string
   refreshed: string
   definition: number

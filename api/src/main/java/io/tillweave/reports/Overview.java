@@ -24,11 +24,13 @@ class Overview {
     private final JdbcClient db;
     private final TenantAccess access;
     private final JsonMapper json;
+    private final Exports.Snapshots snapshots;
 
-    Overview(JdbcClient db, TenantAccess access, JsonMapper json) {
+    Overview(JdbcClient db, TenantAccess access, JsonMapper json, Exports.Snapshots snapshots) {
         this.db = db;
         this.access = access;
         this.json = json;
+        this.snapshots = snapshots;
     }
 
     record Amounts(String paid, String refund, String net, long orders, String ticket) {
@@ -45,7 +47,8 @@ class Overview {
     record Report(UUID trace, Instant refreshed, int definition, String currency, String zone,
                   LocalDate day, LocalDate baselineDay, String source, LocalTime start, LocalTime end,
                   List<Store> authorized, List<Row> rows, int comparable, Amounts current, Amounts baseline,
-                  String difference, String percent, List<String> currentTrend, List<String> baselineTrend) {}
+                  String difference, String percent, List<String> currentTrend, List<String> baselineTrend,
+                  boolean canExport, boolean overLimit) {}
 
     static String yuan(BigInteger fen) {
         return new BigDecimal(fen, 2).toPlainString();
@@ -173,9 +176,13 @@ class Overview {
         var change = a == null ? null : fen(a.net()).subtract(fen(b.net()));
         var percent = b == null || fen(b.net()).signum()<=0 ? null :
             new BigDecimal(change).movePointRight(2).divide(new BigDecimal(fen(b.net())),2,RoundingMode.HALF_UP);
-        return new Report(UUID.randomUUID(),Instant.now(),DEFINITION,"CNY",ZONE.getId(),day,prior,
+        boolean overLimit = actor.canExport() && !rows.isEmpty() && !snapshots.accepts(rows.size());
+        var report = new Report(UUID.randomUUID(),Instant.now(),DEFINITION,"CNY",ZONE.getId(),day,prior,
             source,start,end,allowed,rows,matched.size(),a,b,change==null ? null : yuan(change),
             percent==null ? null : percent.toPlainString(),
-            a==null ? List.of() : trend(now), b==null ? List.of() : trend(then));
+            a==null ? List.of() : trend(now), b==null ? List.of() : trend(then),
+            actor.canExport() && !rows.isEmpty() && !overLimit,overLimit);
+        if (report.canExport()) snapshots.save(company,actor.id(),report);
+        return report;
     }
 }

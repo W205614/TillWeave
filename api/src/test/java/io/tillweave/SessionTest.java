@@ -113,6 +113,48 @@ class SessionTest {
             assertEquals(ids.get(first),visible.get(0).get("id").asString());
             assertEquals(403,send(lead,members,enrollment,csrf(lead)).statusCode());
             assertEquals(200,send(select+first,"",csrf()).statusCode());
+            String overview = "companies/"+first+"/overview";
+            String exports = "companies/"+first+"/exports/";
+            var denied = json.readTree(send(lead,overview,null,null).body());
+            assertFalse(denied.get("canExport").asBoolean());
+            assertEquals(403,send(lead,exports+denied.get("trace").asString(),"",csrf(lead)).statusCode());
+            String permit = grant.replace("{","{\"canExport\":true,");
+            assertEquals(204,send(members+"/"+id+"/access",permit,csrf()).statusCode());
+            var report = json.readTree(send(lead,overview,null,null).body());
+            assertTrue(report.get("canExport").asBoolean());
+            String download = exports+report.get("trace").asString();
+            assertEquals(403,send(lead,download,"",null).statusCode());
+            assertEquals(404,send(lead,exports+UUID.randomUUID(),"",csrf(lead)).statusCode());
+            var file = send(lead,download,"",csrf(lead));
+            assertEquals(200,file.statusCode());
+            assertTrue(file.body().startsWith("\uFEFF门店编码"));
+            assertTrue(file.body().contains(",1400.00,140.00,1260.00,70,20.00,"));
+            assertTrue(file.body().contains(",-700.00,"));
+            assertFalse(file.body().contains("B 店"));
+            assertEquals(3,file.body().lines().count());
+            String other = permit.replace(ids.get(first), ids.get(second));
+            assertEquals(404,send(members+"/"+id+"/access",other,csrf()).statusCode());
+            assertEquals(file.body(),send(lead,download,"",csrf(lead)).body());
+            try (var query = db.createStatement()) {
+                var row = query.executeQuery("select store_id from tw.store where code='C'");
+                assertTrue(row.next());
+                other = permit.replace(ids.get(first),row.getString(1));
+                query.executeUpdate("update tw.store set name='南,区\"二\"\n店' where code='C'");
+            }
+            assertEquals(204,send(members+"/"+id+"/access",other,csrf()).statusCode());
+            assertEquals(404,send(lead,download,"",csrf(lead)).statusCode());
+            var special = json.readTree(send(lead,overview,null,null).body());
+            var quoted = send(lead,exports+special.get("trace").asString(),"",csrf(lead));
+            assertEquals(200,quoted.statusCode());
+            assertTrue(quoted.body().contains("\"南,区\"\"二\"\"\n店\""));
+            assertEquals(204,send(members+"/"+id+"/access",permit,csrf()).statusCode());
+            for (int i=0;i<5;i++) {
+                report = json.readTree(send(lead,overview,null,null).body());
+            }
+            assertEquals(404,send(lead,download,"",csrf(lead)).statusCode());
+            download = exports+report.get("trace").asString();
+            assertEquals(204,send(members+"/"+id+"/access",grant,csrf()).statusCode());
+            assertEquals(403,send(lead,download,"",csrf(lead)).statusCode());
             assertEquals(204,send(members+"/"+id+"/revoke","",csrf()).statusCode());
             assertEquals(403,send(lead,"companies/"+first+"/scope",null,null).statusCode());
             assertEquals(200,send(lead,select+second,"",csrf(lead)).statusCode());
