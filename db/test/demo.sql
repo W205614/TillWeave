@@ -14,9 +14,13 @@ WHERE code='B' AND business_date IN ('2026-12-02','2026-12-09');
 SET LOCAL tw.tenant_id='c0000000-0000-0000-0000-000000000003';
 INSERT INTO tw.tenant VALUES (tw.current_tenant(),'目标企业');
 INSERT INTO tw.region(tenant_id,code,name) VALUES (tw.current_tenant(),'PLAN','目标区');
-INSERT INTO tw.store(tenant_id,region_id,code,name,statistics_start)
-SELECT tenant_id,region_id,code_id,code_id||' 店',start_date
-FROM tw.region CROSS JOIN (VALUES ('T1',date '2020-01-01'),('T2',date '2099-01-02')) shops(code_id,start_date);
+-- The store IDs intentionally contain the same digits as the amount in the replay test.
+INSERT INTO tw.store(tenant_id,region_id,store_id,code,name,statistics_start)
+SELECT tenant_id,region_id,id,code_id,code_id||' 店',start_date
+FROM tw.region CROSS JOIN (VALUES
+    ('c0000000-0000-4000-8200-000000000001'::uuid,'T1',date '2020-01-01'),
+    ('c0000000-0000-4000-8200-000000000002'::uuid,'T2',date '2099-01-02')
+) shops(id,code_id,start_date);
 INSERT INTO tw.store_calendar(tenant_id,store_id,business_date,revision,region_id,shift_hours)
 SELECT tenant_id,store_id,day,1,region_id,CASE WHEN day=date '2099-01-04' THEN '{}'::tstzrange[]
     ELSE ARRAY[tstzrange((day+time '10:00') AT TIME ZONE 'Asia/Shanghai',
