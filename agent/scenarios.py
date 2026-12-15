@@ -6,7 +6,7 @@ from uuid import uuid4
 from acceptance import MODEL, Session, wait_for_api
 
 
-def investigate(viewer, name, question, source="demo", code="A", selection=None):
+def investigate(viewer, name, question, source="demo", code="A", selection=None, expected_check=None):
     params = {"day": "2026-12-08", "source": source}
     store = viewer.stores[code] if code else None
     if store:
@@ -21,6 +21,8 @@ def investigate(viewer, name, question, source="demo", code="A", selection=None)
     assert 0 < len(trace["tools"]) <= 6 and trace["requests"] == len(trace["tools"])+1
     assert trace["inputTokens"] > 0 and trace["elapsedMs"] <= 30_000
     assert set(trace["refs"]) <= card["facts"].keys()
+    if expected_check is not None:
+        assert card["nextCheck"] == expected_check
     if selection:
         viewer.post(path, 409, json=body | {"previous": inquiry["id"], "selection": None})
     return {key: card["facts"][key] for key in trace["refs"]}
@@ -43,10 +45,10 @@ def main():
         values = [f["value"] for k, f in both.items()
                   if k.startswith(f"breakdown.{position}.") and f["sku"] == "RICE"]
         assert values == [amount]
-    equal = investigate(viewer, "equal-refunds", "refund", "focus")
+    equal = investigate(viewer, "equal-refunds", "refund", "focus", expected_check="refund_records")
     assert "2026-12-08 退款，原支付 2026-12-07，1 笔，100.00 元" == equal["transactions.0.refund_day_1"]["value"]
     assert "2026-12-01 退款，原支付 2026-12-01，1 笔，100.00 元" == equal["transactions.0.prior_refund_day_1"]["value"]
-    none = investigate(viewer, "no-refunds", "refund", "focus", "B")
+    none = investigate(viewer, "no-refunds", "refund", "focus", "B", expected_check="none")
     assert none["transactions.0.no_refunds"]["value"] == "0 笔"
     limited = investigate(viewer, "snapshot", "shortage", "focus")
     assert "transactions.0.stock_gap" in limited

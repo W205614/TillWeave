@@ -48,7 +48,7 @@ class InquiryAnswers {
     record Trace(String status, Question question, String model, int requests, int inputTokens, int outputTokens,
                  int cachedTokens, long elapsedMs, List<Use> tools, Check check, List<String> refs,
                  List<UUID> observations) {}
-    record Card(UUID id, Trace trace, Map<String,Fact> facts) {}
+    record Card(UUID id, Trace trace, Map<String,Fact> facts, Check nextCheck) {}
 
     private record Actor(UUID company, UUID id, Principal user, HttpSession session) {}
 
@@ -141,8 +141,24 @@ class InquiryAnswers {
                 for (var use : trace.tools()) collect(actor,use,facts);
                 if (!observations(facts).equals(trace.observations())) throw new ResponseStatusException(HttpStatus.CONFLICT);
             }
-            return new Card(id,trace,facts);
+            return new Card(id,trace,facts,nextCheck(trace,facts));
         });
+    }
+
+    // Keep the original model choice in the trace. Apply the same evidence rules on reread.
+    private static Check nextCheck(Trace trace, Map<String,Fact> facts) {
+        if (!trace.status().equals("complete")) return null;
+        if (trace.question()==Question.refund) {
+            return facts.containsKey("transactions.0.no_refunds") && facts.containsKey("transactions.0.prior_no_refunds")
+                ? Check.none : Check.refund_records;
+        }
+        if (trace.question()!=Question.recovery && trace.question()!=Question.coverage &&
+            !facts.containsKey("coverage.0.focus") && facts.containsKey("transactions.0.refund_day_1") &&
+            new BigDecimal(facts.get("compare.0.paid").value()).signum()==0 &&
+            new BigDecimal(facts.get("compare.0.refund").value()).signum()>0) {
+            return Check.refund_records;
+        }
+        return trace.check();
     }
 
     @PostMapping

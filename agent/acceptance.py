@@ -98,6 +98,7 @@ def verify(card, scenario):
                 assert key in refs
         assert "原支付 2026-12-07" in facts["transactions.0.refund_day_1"]
     elif scenario == "refund":
+        assert card["nextCheck"] == "refund_records"
         assert tools[0] == "transactions" and "transactions.0.refund_day_1" in refs
         assert "原支付 2026-12-08，25 笔，500.00 元" in facts["transactions.0.refund_day_1"]
     else:
