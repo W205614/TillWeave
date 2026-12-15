@@ -46,6 +46,7 @@ export interface Report {
   source: string
   start: string
   end: string
+  phase: 'scheduled' | 'ongoing' | 'ended'
   rows: Row[]
   authorized: Store[]
   comparable: number
@@ -55,6 +56,20 @@ export interface Report {
   percent: string | null
   currentTrend: string[]
   baselineTrend: string[]
+}
+
+export function clockSeconds(time: string) {
+  const [hour, minute, second = 0] = time.split(':').map(Number)
+  return hour * 3600 + minute * 60 + second
+}
+
+export function clockLabel(seconds: number) {
+  if (seconds === 86400) return '次日 00:00'
+  return new Date(seconds * 1000).toISOString().slice(11,seconds % 60 ? 19 : 16)
+}
+
+export function windowLabel({start,end}: Report) {
+  return clockLabel(clockSeconds(start)) + '–' + clockLabel(clockSeconds(end) || 86400)
 }
 
 const reasons: Record<string, string> = {

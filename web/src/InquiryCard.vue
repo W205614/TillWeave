@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError } from './api'
-import { stamp, type Report, type Row } from './report'
+import { windowLabel, stamp, type Report, type Row } from './report'
 
 type Fact = {label:string; value:string; observation:string|null}
 type Card = {
@@ -184,7 +184,7 @@ onUnmounted(() => controller.abort())
         </button>
         <div v-if="selected === key" class="proof">
           已核验 · {{ report.source }} · 口径 v{{ report.definition }} · 北京时间
-          {{ report.start.slice(0,5) }}–{{ report.end.slice(0,5) }}
+          {{ windowLabel(report) }}
           <div v-for="item in locations" :key="item.store.id">
             <b>{{ item.store.name }}</b>
             <div>本期 {{ item.current ? stamp(item.current.published)+' · '+item.current.version : '未发布' }}</div>

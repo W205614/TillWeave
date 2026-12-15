@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError } from './api'
 import InquiryCard from './InquiryCard.vue'
-import { money, stamp, type Row, type Report } from './report'
+import { clockLabel, clockSeconds, money, windowLabel, stamp, type Row, type Report } from './report'
 
 type Sales = { paid: string; orders: number; units: string }
 type Segment = { start: number; end: number; state: string; current: string; baseline: string; change: string }
@@ -85,9 +85,7 @@ async function load(type: Kind, baseline: boolean, range?: Segment, index = 0) {
 }
 
 function time(seconds: number) {
-  const [h,m] = report.start.split(':').map(Number)
-  const date = new Date((h*3600+m*60+seconds)*1000)
-  return date.toISOString().slice(11,seconds%60 ? 19 : 16)
+  return clockLabel(clockSeconds(report.start) + seconds)
 }
 
 onMounted(() => {
@@ -104,7 +102,7 @@ onUnmounted(() => pending?.abort())
       <button @click="dialog?.close()">返回总览</button>
     </header>
     <div class="content">
-      <small>{{ report.day }} 对比 {{ report.baselineDay }} · {{ report.start.slice(0,5) }}–{{ report.end.slice(0,5) }} · 北京时间</small>
+      <small>{{ report.day }} 对比 {{ report.baselineDay }} · {{ windowLabel(report) }} · 北京时间 · {{ report.source }}</small>
       <p v-if="error" role="alert">{{ error }} <button @click="investigate(result?.selected ?? undefined)">重试</button></p>
       <p v-else-if="!result" aria-live="polite">正在读取两期证据…</p>
       <template v-if="result">
