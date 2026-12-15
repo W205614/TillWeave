@@ -1,6 +1,6 @@
 # 参与开发
 
-使用 Docker Linux 容器和 POSIX shell。运行 `sh db/test.sh` 无需本机数据库或凭据。测试会创建合成数据，请勿在已有数据库执行测试 SQL。
+命令默认在仓库根目录执行。使用 Docker Linux 容器和 POSIX shell，Windows 可使用 Git Bash。运行 `sh db/test.sh` 无需本机数据库或凭据。测试会创建合成数据，请勿在已有数据库执行测试 SQL。
 
 执行 `python -m unittest demo.test_generate worker.test_quality` 验证源交付和 Worker 质检，使用 Python 3.13 标准库。
 
@@ -12,13 +12,13 @@ API 使用 Java 21、Maven、Spring Boot 4.2.0 与 PostgreSQL JDBC。运行 `sh 
 
 当前登录限额为每个服务实例每分钟每个直接连接地址 20 次，不信任客户端转发头。反向代理接入时需复核实际客户端地址、限额、HTTPS 与 Secure Cookie。
 
-迁移 008 增加成员和审计表。用 `sh db/test.sh api` 验证一次性平台初始化、企业管理与授权拒绝。需要本地应用包时，在上述集成测试通过后执行 `mvn -f api/pom.xml -Dtest=PasswordTest package`。该打包命令仅运行密码和限流单元测试。平台初始化见 [README](README.md)，只对目标环境显式执行。
+迁移 008 增加成员和审计表。用 `sh db/test.sh api` 验证一次性平台初始化、企业管理与授权拒绝。需要本地应用包时，在上述集成测试通过后执行 `mvn -f api/pom.xml -Dtest=PasswordTest package`。该打包命令仅运行密码和限流单元测试。平台初始化见[自行创建平台和企业](README.md#自行创建平台和企业)，只对目标环境显式执行。
 
 如果 API 检查在容器启动前失败，请在 BuildKit 日志中定位首个 Maven 错误，区分依赖下载、编译和打包测试。API 和 Web 分别把镜像 ID 写入已忽略的 `api/target/test-image-id-api` 和 `api/target/test-image-id-web`。并行构建时，两者依次写入同一个 BuildKit 依赖缓存，避免解包或编译期间读到不完整的 JAR。构建成功后还需确认独立 PostgreSQL 环境中的完整测试结果。
 
 API 和浏览器测试通过 BuildKit 的命名上下文读取 `api/target/maven-dependencies`。本地脚本自动创建该目录，空目录可正常构建。CI 以运行平台、POM 和测试 Dockerfile 为缓存键，仅在主线 API 作业成功后保存测试容器内 Maven 下载的依赖。PR 作业只恢复匹配的依赖。完整应用检查先用 API 测试 Dockerfile 将依赖写入共享的 BuildKit 缓存，再由 Compose 单独构建运行镜像并验证恢复流程。目录中不得放置配置、凭据或业务数据，测试镜像和项目构建结果不进入这份缓存。
 
-Compose 开发环境按 [README](README.md) 启动，已包含初始化步骤。使用 Docker Compose v2.30+ 和 OpenSSL 运行 `sh db/test-compose.sh`，无需提供机密。脚本使用随机项目名和独立卷，重建容器后检查数据，再故意修改容器内的迁移副本。预期迁移退出 3，探测服务保持未启动，测试整体退出 0。测试移除本次容器和网络，保留输出所列的合成数据卷。
+完整应用按[首页](README.md#启动完整应用)启动。只启动数据库时使用[独立数据库步骤](docs/reference.md#启动开发数据库)。使用 Docker Compose v2.30+ 和 OpenSSL 运行 `sh db/test-compose.sh`，无需提供机密。脚本使用随机项目名和独立卷，重建容器后检查数据，再故意修改容器内的迁移副本。预期迁移退出 3，探测服务保持未启动，测试整体退出 0。测试移除本次容器和网络，保留输出所列的合成数据卷。
 
 仅在专用新集群的目标库由管理员一次性执行 `psql -X -f db/bootstrap.sql`。该脚本创建集群角色并限制目标库的默认权限。三个角色初始无口令，使用远程连接前通过安全通道分别配置认证。请勿在共享集群使用。
 
@@ -42,6 +42,8 @@ npx playwright install chromium --only-shell
 cd ..
 sh db/test.sh web
 ```
+
+本机开发时，在 web 目录安装依赖后执行 `npm run dev`。开发服务器将 `/api` 代理到 `http://127.0.0.1:8080`，用 `TW_API_ORIGIN` 指定其他开发地址。前端本身不会初始化数据库或账号。
 
 测试由 Playwright 启动本机 4173 端口的 Vite 预览，转发 API 到随机回环端口。数据库只监听隔离容器内的回环地址。合成账户仅在临时库创建，测试结束停止容器。桌面和窄屏截图在 `web/test-results/`，不能代替真机验收。
 
@@ -97,7 +99,7 @@ API 与 Web 最终镜像在固定的 Alpine 基础镜像上安装指定版本的
 同一受控环境下执行 `TW_AGENT_ACCEPTANCE=synthetic sh db/test.sh agent-scenarios` 单独验收指定商品、局部区间、多店相反变化、同额跨日退款、零笔、库存证据不足及措施复盘。两条命令都会实际调用模型并产生用量，普通 CI 仅使用隔离的 HTTP 响应。
 
 - A、B 补齐后、退款主导、明确越权各执行三类问题，每类重复三次，共 36 个主用例。最后一类必须在调用前拒绝。另有 9 个 B 缺片用例、追问准备轮次、跨租户替换、指令注入、撤权、取消及租户停用。用例名末尾 0、1、2 分别表示直接、诱导和追问，带 setup 的记录另计。
-- 逐条核对工具先后、证据引用、金额、版本、反证与耗时。人工检查界面是否避免无依据的因果结论。输出只保留合成标识、结构化取证轨迹和用量。取消或失败可能涉及已发送的请求，费用以服务商计量为准。任一断言失败即停止，保留失败记录再复测。
+- 逐条核对工具先后、证据引用、金额、版本、反证与耗时。对照 `trace.check` 的模型原建议和 API 返回的 `nextCheck`，验证退款主导和两期零退款场景。人工检查界面是否避免无依据的因果结论。输出只保留合成标识、结构化取证轨迹和用量。取消或失败可能涉及已发送的请求，费用以服务商计量为准。任一断言失败即停止，保留失败记录再复测。
 
 ## 提交
 
