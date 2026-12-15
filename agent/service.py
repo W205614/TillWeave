@@ -1,8 +1,11 @@
 """Private, stateless model step. No tenant identity, session or database access."""
 import asyncio
+from contextlib import asynccontextmanager
 import hashlib
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Literal
@@ -125,8 +128,17 @@ def secret(name):
     return Path(file).read_text(encoding="utf-8").strip() if file else os.getenv(name, "")
 
 
+@asynccontextmanager
+async def lifespan(app):
+    # Reuse TLS connections, but never carry provider cookies between investigations.
+    cookies = CookieJar(policy=DefaultCookiePolicy(allowed_domains=()))
+    async with httpx.AsyncClient(trust_env=False, timeout=27, cookies=cookies) as client:
+        app.state.provider = client
+        yield
+
+
 def service():
-    app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
     token = secret("TW_AGENT_TOKEN")
     key = secret("OPENAI_API_KEY")
 
@@ -149,13 +161,16 @@ def service():
         except ValidationError:
             return JSONResponse({}, status_code=400)
         try:
-            async with asyncio.timeout(28), httpx.AsyncClient(trust_env=False, timeout=27) as client:
-                response = await client.post(ENDPOINT, json=payload(step),
+            async with asyncio.timeout(28):
+                response = await app.state.provider.post(ENDPOINT, json=payload(step),
                     headers={"Authorization": "Bearer "+key})
                 response.raise_for_status()
                 output = parse(response.json(), step)
         except (TimeoutError, httpx.TimeoutException):
             return JSONResponse({"reason":"timeout"}, status_code=504)
+        except httpx.HTTPStatusError as exc:
+            logging.getLogger(__name__).warning("Model request failed status=%d", exc.response.status_code)
+            return JSONResponse({"reason":"provider"}, status_code=502)
         except httpx.HTTPError:
             return JSONResponse({"reason":"provider"}, status_code=502)
         except (ValueError, KeyError, TypeError):
