@@ -19,6 +19,11 @@ END $$;
 
 SELECT current_user = 'tw_api' AS api \gset
 \if :api
+DO $$ BEGIN
+    ASSERT NOT has_column_privilege('tw.daily_target','published_at','INSERT');
+    ASSERT NOT has_table_privilege('tw.daily_target','UPDATE');
+    ASSERT NOT has_table_privilege('tw.daily_target','DELETE');
+END $$;
 BEGIN;
 SET LOCAL tw.tenant_id = '00000000-0000-0000-0000-000000000001';
 INSERT INTO tw.tenant VALUES (tw.current_tenant(),'one');
