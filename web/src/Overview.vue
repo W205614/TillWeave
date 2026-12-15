@@ -1,0 +1,194 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { request, RequestError, type Scope } from './api'
+import { money, stamp, status, type Report } from './report'
+import Trend from './Trend.vue'
+
+const { scope } = defineProps<{ scope: Scope }>()
+const emit = defineEmits<{ expired: [] }>()
+const report = shallowRef<Report>()
+const choices = shallowRef(scope.stores)
+const loading = ref(false)
+const error = ref('')
+const day = ref('')
+const source = ref('demo')
+const store = ref('')
+const start = ref('18:00')
+const end = ref('20:00')
+const filters = ref(false)
+let pending: AbortController | undefined
+
+async function refresh() {
+  pending?.abort()
+  report.value = undefined
+  loading.value = true
+  error.value = ''
+  const query = new URLSearchParams({ source: source.value, start: start.value, end: end.value })
+  if (day.value) query.set('day',day.value)
+  if (store.value) query.set('store',store.value)
+  const controller = pending = new AbortController()
+  const { signal } = controller
+  try {
+    const data = await request<Report>(`companies/${scope.company}/overview?${query}`, { signal })
+    if (signal.aborted) return
+    day.value = data.day
+    choices.value = data.authorized
+    report.value = data
+    filters.value = false
+  } catch (e) {
+    if (signal.aborted) return
+    if (e instanceof RequestError) {
+      if ([401,403,404].includes(e.status)) return emit('expired')
+      if (e.status === 400) {
+        filters.value = true
+        error.value = '请检查日期、时段和来源，结束时间须晚于开始时间'
+        return
+      }
+    }
+    error.value = '总览暂时无法加载，请重新查询'
+  } finally {
+    if (!signal.aborted) loading.value = false
+  }
+}
+onMounted(refresh)
+onUnmounted(() => pending?.abort())
+</script>
+
+<template>
+  <div class="overview">
+    <header>
+      <h2>经营总览</h2>
+      <button class="filter-toggle" :aria-expanded="filters" @click="filters = !filters">筛选</button>
+    </header>
+    <form class="controls" :class="{ expanded: filters }" @submit.prevent="refresh">
+      <label>营业日<input type="date" v-model="day"></label>
+      <label>门店<select v-model="store">
+        <option value="">全部授权门店</option>
+        <option v-for="s in choices" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </select></label>
+      <label>开始<input type="time" v-model="start" required></label>
+      <label>结束<input type="time" v-model="end" required></label>
+      <label>来源<input v-model="source" required pattern="[A-Za-z0-9_\-]{1,80}" maxlength="80"></label>
+      <button type="submit">{{ loading ? '查询中…' : '查询' }}</button>
+    </form>
+    <p v-if="loading" aria-live="polite">正在获取经营数据…</p>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <template v-if="report">
+      <div class="summary">
+        <strong>可比门店 {{ report.comparable }}/{{ report.rows.length }}</strong>
+        <span>已授权 {{ report.authorized.length }} 家 · {{ report.day }} 对比 {{ report.baselineDay }}</span>
+        <span>{{ report.start.slice(0,5) }}–{{ report.end.slice(0,5) }} · 北京时间 · {{ report.source }}</span>
+      </div>
+      <template v-if="report.current && report.baseline">
+        <div class="metrics">
+          <article class="panel net">
+            <div>净销售额</div>
+            <strong>{{ money(report.current.net) }}</strong>
+            <div :class="{ loss: Number(report.difference) < 0 }">
+              {{ money(report.difference) }}
+              {{ report.percent === null ? '基准非正，暂无变化率' : '（' + report.percent + '%）' }}
+            </div>
+          </article>
+          <article class="panel">
+            <div>支付成交额</div>
+            <strong>{{ money(report.current.paid) }}</strong>
+            <small>上周 {{ money(report.baseline.paid) }}</small>
+          </article>
+          <article class="panel">
+            <div>成功退款额</div>
+            <strong :class="{ loss: Number(report.current.refund) > Number(report.baseline.refund) }">
+              {{ money(report.current.refund) }}
+            </strong>
+            <small>上周 {{ money(report.baseline.refund) }}</small>
+          </article>
+          <article class="panel">
+            <div>支付订单数</div>
+            <strong>{{ report.current.orders }} <small>笔</small></strong>
+            <small>客单价 {{ money(report.current.ticket) }}</small>
+          </article>
+        </div>
+        <Trend :key="report.trace" :report="report"/>
+      </template>
+      <article v-else class="panel empty">暂无可比门店，暂不能计算变化。请核对下方两期的数据状态。</article>
+      <article class="panel locations">
+        <header><h2>门店对比</h2><small>按差额绝对值排序</small></header>
+        <div class="grid titles">
+          <span>门店</span><span>本期净销售</span><span>上周净销售</span><span>差额</span><span>数据状态</span>
+        </div>
+        <div v-for="row in report.rows" :key="row.store.id" class="grid entry">
+          <strong>{{ row.store.name }}</strong>
+          <span data-label="本期">{{ money(row.current?.amounts?.net) }}</span>
+          <span data-label="上周">{{ money(row.baseline?.amounts?.net) }}</span>
+          <b :class="{loss: Number(row.difference)<0}" data-label="差额">{{ money(row.difference) }}</b>
+          <div>
+            <span v-if="row.difference !== null" class="ok">两期完整</span>
+            <span v-else class="gap">本期{{ status(row.current) }} · 上周{{ status(row.baseline) }}，暂不能比较</span>
+          </div>
+        </div>
+        <p v-if="!report.rows.length">当前没有可访问的门店</p>
+      </article>
+      <details>
+        <summary>口径 v{{ report.definition }} · {{ stamp(report.refreshed) }} 刷新</summary>
+        两期仅合计相同的可比门店。净销售额为支付成交额减成功退款额，均按成功时间记入。客单价为支付成交额除以去重支付订单数。
+        <div v-for="row in report.rows" :key="row.store.id">
+          {{ row.store.name }} · 本期 {{ row.current && stamp(row.current.published) }} {{ row.current?.version ?? '未发布' }}
+          · 上周 {{ row.baseline && stamp(row.baseline.published) }} {{ row.baseline?.version ?? '未发布' }}
+        </div>
+        查询编号 {{ report.trace }}
+      </details>
+    </template>
+  </div>
+</template>
+
+<style>
+.overview { margin-top:20px; font-size:15px; font-variant-numeric:tabular-nums }
+.workspace .overview h2 { margin:0; font-size:24px }
+.controls { display:flex; width:100%; gap:12px; flex-wrap:wrap; align-items:end; margin-top:16px }
+.controls label { margin:0; color:#545b72; font-size:14px; flex:auto; min-width:0 }
+.controls input,.controls select { font:inherit; font-weight:400; font-size:15px; height:44px; padding:0 10px; color:#191d31;
+  display:block; background:white; margin-top:4px; border-radius:8px; border:1px solid #ced2e1; width:100% }
+.controls input:not([type]) { max-width:140px }
+.controls button,.filter-toggle { margin:0; padding:10px 24px; width:auto; height:44px; background:#514ee3; color:white }
+.filter-toggle { display:none }
+.summary { display:flex; align-items:center; flex-wrap:wrap; margin:16px 0; gap:6px 18px; color:#525a73; font-size:14px }
+.summary strong { color:#403dcc; border-radius:6px; background:#e8e7ff; padding:6px 10px }
+.panel { background:white; border:1px solid #e4e7f1; padding:20px; border-radius:12px; margin-bottom:16px }
+.metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px }
+.metrics strong { display:block; font-size:clamp(26px,2.35vw,40px); letter-spacing:-.8px; line-height:1.22; margin:8px 0 }
+.metrics .net { border-color:#c6c6ff; background:linear-gradient(115deg,#fff,#f1f1ff) }
+.metrics .net strong { color:#403dcc }
+.loss { color:#b13832 }
+.overview small,details,.titles { color:#5d657b; font-size:14px; font-weight:400 }
+.workspace .panel h2 { font-size:18px }
+.grid { display:grid; grid-template-columns:1fr 1fr 1fr 1fr 2fr; gap:12px; align-items:center; padding:13px 8px }
+.titles { background:#f5f6fa; margin-top:14px }
+.entry + .entry { border-top:1px solid #edf0f6 }
+.ok { color:#13705a; background:#e3f7f1; border-radius:6px; padding:4px 8px; font-size:14px }
+.gap,.empty { color:#934705; font-size:14px }
+summary { cursor:pointer; padding:6px 0 }
+@media(max-width:1120px) {
+  .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-bottom:12px }
+  .metrics .panel { margin:0 }
+}
+@media(max-width:1023px) {
+  .filter-toggle { display:block }
+  .controls { display:none }
+  .controls.expanded { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .controls input:not([type]) { max-width:none }
+}
+@media(max-width:767px) {
+  .overview { margin-top:12px; font-size:14px }
+  .workspace .overview h2 { font-size:20px }
+  .workspace .panel h2 { font-size:16px }
+  .panel { padding:14px; margin-bottom:12px }
+  .summary { margin:10px 0 14px; font-size:13px }
+  .metrics { gap:8px }
+  .metrics strong { font-size:24px }
+  .metrics .panel { padding:12px }
+  .net div:last-child,.overview small { font-size:12px }
+  .titles { display:none }
+  .entry { grid-template-columns:repeat(3,1fr); padding:16px 0; gap:8px }
+  .entry strong,.entry div { grid-column:1/-1 }
+  .entry [data-label]::before { content:attr(data-label); display:block; color:#5d657b; font-weight:400; font-size:12px }
+}
+</style>

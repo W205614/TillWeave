@@ -1,0 +1,72 @@
+import type { Store } from './api'
+
+export interface Amounts {
+  paid: string
+  refund: string
+  net: string
+  orders: number
+  ticket: string | null
+}
+
+export interface Period {
+  version: string
+  published: string
+  exclusions: string[]
+  received: number
+  expected: number
+  amounts: Amounts | null
+}
+
+export interface Row {
+  store: Store
+  current: Period | null
+  baseline: Period | null
+  difference: string | null
+}
+
+export interface Report {
+  trace: string
+  refreshed: string
+  definition: number
+  currency: string
+  zone: string
+  day: string
+  baselineDay: string
+  source: string
+  start: string
+  end: string
+  rows: Row[]
+  authorized: Store[]
+  comparable: number
+  current: Amounts | null
+  baseline: Amounts | null
+  difference: string | null
+  percent: string | null
+  currentTrend: string[]
+  baselineTrend: string[]
+}
+
+const reasons: Record<string, string> = {
+  stale: '有新数据，待重算', unknown_calendar: '营业日待核', outside_hours: '非完整营业时段',
+  incomplete: '数据未齐', unreconciled_refund: '退款待核'
+}
+
+export function status(period: Period | null) {
+  if (!period) return '未发布'
+  if (!period.exclusions.length) return '完整'
+  return period.exclusions.map(key =>
+    key === 'incomplete' && period.received < period.expected
+      ? `订单仅到 ${period.received}/${period.expected}` : reasons[key]
+  ).join('、')
+}
+
+export function money(amount?: string | null) {
+  if (amount == null) return '—'
+  const [whole, fraction] = amount.replace(/^-/, '').split('.')
+  return (amount.startsWith('-') ? '−' : '') + '¥' + BigInt(whole).toLocaleString('zh-CN')
+    + (fraction === '00' ? '' : '.' + fraction)
+}
+
+export function stamp(iso: string) {
+  return new Date(iso).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+}

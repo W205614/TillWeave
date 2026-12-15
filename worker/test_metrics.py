@@ -48,6 +48,8 @@ class Metrics(unittest.TestCase):
         for result, net, count, quantity in [(base,196000,100,30), (today,126000,70,6)]:
             self.assertEqual(result["exclusions"], [])
             self.assertEqual(result["net_fen"], net)
+            self.assertEqual(len(result["net_10m"]), 12)
+            self.assertEqual(sum(result["net_10m"]), net)
             self.assertEqual(result["orders"], count)
             self.assertEqual(result["products"]["RICE"]["units"], quantity)
             self.assertEqual(sum(p["paid_fen"] for p in result["products"].values()), result["paid_fen"])
@@ -55,6 +57,7 @@ class Metrics(unittest.TestCase):
         partial = self.measure(manifest, {k:v for k,v in files.items() if "-2." not in k})
         self.assertEqual(partial["sources"]["payment"], {"received": 1, "expected": 2, "posted": False})
         self.assertIsNone(partial["net_fen"])
+        self.assertIsNone(partial["net_10m"])
         self.assertEqual(partial["exclusions"], ["incomplete"])
         complete = self.measure(manifest, files)
         self.assertEqual(complete["net_fen"], 180000)
@@ -73,6 +76,7 @@ class Metrics(unittest.TestCase):
         zero = self.measure(manifest, files)
         self.assertEqual(zero["orders"], 0)
         self.assertEqual(zero["net_fen"], 0)
+        self.assertEqual(zero["net_10m"], [0] * 12)
         self.assertEqual(zero["exclusions"], [])
 
     def test_split_across_windows(self):

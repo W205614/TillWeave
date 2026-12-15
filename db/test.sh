@@ -12,6 +12,9 @@ elif [ "${1:-}" = api ] || [ "${1:-}" = web ]; then
     image=$(cat ../api/target/test-image-id)
 fi
 mode=${1:-}
+if [ "$mode" = web ] || [ "$mode" = api ]; then
+    worker=$(docker build -q -f ../worker/Dockerfile.test ../worker)
+fi
 if [ "$mode" = web ]; then
     set -- -p 127.0.0.1::8080
 else
@@ -37,6 +40,15 @@ docker exec "$db" sh -ec '
     psql -X -U tw_api -f /db/test/catalog.sql
     psql -X -U tw_api -f /db/test/demo.sql
 '
+publish_demo() {
+    docker run --rm --network "container:$db" \
+        -v "$source_dir/../worker:/app/worker:ro" -v "$source_dir/../demo:/app/demo:ro" \
+        -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
+        --entrypoint python "$worker" -m demo.prepare "$1"
+}
+if [ "$mode" = web ] || [ "$mode" = api ]; then
+    publish_demo partial
+fi
 if [ "$mode" = worker ]; then
     docker run --rm --network "container:$db" \
         -v "$source_dir/../worker:/app/worker:ro" -v "$source_dir/../demo:/app/demo:ro" \
@@ -59,5 +71,7 @@ if [ "$mode" = web ]; then
     TW_API_ORIGIN="http://$(docker port "$db" 8080/tcp)"
     export TW_API_ORIGIN
     cd ../web
-    npm test
+    npm test -- --grep-invert '补齐后'
+    publish_demo complete
+    npm test -- --grep '补齐后' --output=test-results/complete
 fi
