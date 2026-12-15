@@ -30,7 +30,7 @@ PGHOST=db PGDATABASE=tillweave sh db/migrate.sh
 
 ## 浏览器联调
 
-使用 Node.js 24、Docker、OpenSSL 与 POSIX shell。从仓库根目录运行以下命令。Linux 上若缺少浏览器系统库，可使用 Playwright 的 `--with-deps` 安装选项。
+使用 Node.js 24、Python 3.13、Docker、OpenSSL 与 POSIX shell。浏览器测试调用 `python -m demo.generate` 生成临时补传夹具。从仓库根目录运行以下命令。Linux 上若缺少浏览器系统库，可使用 Playwright 的 `--with-deps` 安装选项。
 
 ```sh
 cd web

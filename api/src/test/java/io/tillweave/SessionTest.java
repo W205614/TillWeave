@@ -58,6 +58,57 @@ class SessionTest {
         return cookies.getCookieStore().getCookies().getFirst().getValue();
     }
 
+    private HttpResponse<String> upload(String path, String filename) throws Exception {
+        String form = "--test-boundary\r\nContent-Disposition: form-data; name=\"files\"; filename=\""
+            +filename+"\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--test-boundary--\r\n";
+        var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/"+path))
+            .header("Content-Type","multipart/form-data; boundary=test-boundary")
+            .header("X-CSRF-TOKEN",csrf())
+            .POST(HttpRequest.BodyPublishers.ofString(form)).build();
+        return client.send(req,HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void uploadWithinCurrentGrant() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String company = "a0000000-0000-0000-0000-000000000001";
+        var json = new JsonMapper();
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var add = db.prepareStatement("insert into tw.account(login,password_hash) values ('upload',?)");
+             var seed = db.createStatement()) {
+            add.setString(1,encoder.encode(password));
+            add.executeUpdate();
+            seed.executeUpdate("""
+                insert into tw.member(tenant_id,account_id,role,can_import)
+                select tenant_id,account_id,'DATA',true from tw.tenant cross join tw.account
+                where login='upload' and name='甲企业'
+                """);
+            seed.executeUpdate("""
+                insert into tw.store_grant select tenant_id,account_id,store_id
+                from tw.store cross join tw.account where code='B' and login='upload'
+                """);
+            assertEquals(204,send("login","username=upload&password="+password,csrf()).statusCode());
+            var context = json.readTree(send("session/companies/"+company,"",csrf()).body());
+            assertTrue(context.get("canImport").asBoolean());
+            assertFalse(context.get("canRecompute").asBoolean());
+            String store = context.get("stores").get(0).get("id").asString();
+            String base = "companies/"+company+"/uploads";
+            String path = base+"/"+store;
+            String list = base+"?store="+store;
+            assertEquals(404,upload(base+"/"+UUID.randomUUID(),"manifest.json").statusCode());
+            assertEquals(400,upload(path,"invalid.csv").statusCode());
+            var accepted = upload(path,"manifest.json");
+            assertEquals(202,accepted.statusCode(),accepted.body());
+            var duplicate = json.readTree(upload(path,"manifest.json").body());
+            assertTrue(duplicate.get("duplicate").asBoolean());
+            assertEquals(json.readTree(accepted.body()).get("id"),duplicate.get("id"));
+            assertEquals(1,json.readTree(send(list,null,null).body()).get("jobs").size());
+            seed.executeUpdate("update tw.member set can_import=false where role='DATA'");
+            assertEquals(403,upload(path,"manifest.json").statusCode());
+            assertEquals(403,send(list,null,null).statusCode());
+        }
+    }
+
     @Test
     void recomputeWithinCurrentGrant() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
