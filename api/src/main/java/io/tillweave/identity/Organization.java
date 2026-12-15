@@ -3,6 +3,7 @@ package io.tillweave.identity;
 import jakarta.servlet.http.HttpSession;
 import java.security.Principal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import io.tillweave.identity.TenantAccess.Receipt;
@@ -48,6 +49,24 @@ class Organization {
             """).param("q",q.strip()).param("start",20L*page)
             .query((rs,i) -> new Entry(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),
                 rs.getString(4),rs.getObject(5,LocalDate.class))).list();
+    }
+
+    record Pending(String store, String source, OffsetDateTime start, OffsetDateTime end, int definition) {}
+
+    @GetMapping("/stale-windows")
+    List<Pending> pending(@PathVariable UUID company, Principal user, HttpSession session,
+                          @RequestParam UUID store, @RequestParam(defaultValue="0") int page) {
+        access.current(session,user,company).require("ADMIN");
+        if (page<0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return db.sql("""
+            select s.code,m.source,m.starts_at,m.ends_at,m.definition
+            from tw.latest_metric m join tw.store s using(tenant_id,store_id)
+            join tw.region r using(tenant_id,region_id)
+            where m.store_id=? and m.stale and s.active and r.active
+            order by m.starts_at desc,m.ends_at,m.source,m.definition limit 21 offset ?
+            """).params(store,20L*page)
+            .query((rs,i) -> new Pending(rs.getString(1),rs.getString(2),rs.getObject(3,OffsetDateTime.class),
+                rs.getObject(4,OffsetDateTime.class),rs.getInt(5))).list();
     }
 
     record Unit(UUID requestId, String code, String name) {

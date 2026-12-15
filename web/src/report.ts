@@ -96,3 +96,10 @@ export function money(amount?: string | null) {
 export function stamp(iso: string) {
   return new Date(iso).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 }
+
+export function shanghaiTime(instant: string) {
+  return new Date(instant).toLocaleString('sv-SE', {
+    timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+  }).replace(' ','T')
+}

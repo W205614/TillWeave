@@ -516,7 +516,19 @@ class SessionTest {
             String directory = "companies/"+company+"/organization/stores";
             String store = directory+"/"+json.readTree(created.body()).get("storeId").asString();
             String calendar = store+"/calendar/2026-12-08";
+            String calendarChange = calendar+"?requestId="+UUID.randomUUID();
             String start = store+"/statistics-start";
+            String stale = "companies/"+company+"/organization/stale-windows?store="
+                + json.readTree(created.body()).get("storeId").asString();
+            try (var metric = db.prepareStatement("""
+                insert into tw.metric_version(tenant_id,store_id,source,starts_at,ends_at,definition,generation,result)
+                select tenant_id,store_id,'test-lunch','2026-12-08 10:00:05+08','2026-12-08 12:00+08',1,generation,
+                       '{"net_fen":123456}'::jsonb from tw.input_clock where store_id=?
+                """)) {
+                metric.setObject(1,UUID.fromString(json.readTree(created.body()).get("storeId").asString()));
+                assertEquals(1,metric.executeUpdate());
+            }
+            assertEquals("[]",send(stale,null,null).body());
             var requestId = UUID.randomUUID().toString();
             String date = """
                 {"requestId":"%s","date":"2026-11-20"}
@@ -550,14 +562,23 @@ class SessionTest {
                   {"opens":"2026-12-08T10:00:00+08:00","closes":"2026-12-08T15:00:00+08:00"},
                   {"opens":"2026-12-08T15:00:00+08:00","closes":"2026-12-09T01:00:00+08:00"}]}
                 """;
-            assertEquals(400,send(calendar,shift.replace("10:00","16:00"),csrf()).statusCode());
-            assertEquals(201,send(calendar,shift,csrf()).statusCode());
-            assertEquals(409,send(calendar,shift,csrf()).statusCode());
+            assertEquals(400,send(calendarChange,shift.replace("10:00","16:00"),csrf()).statusCode());
+            assertEquals(201,send(calendarChange,shift,csrf()).statusCode());
+            assertEquals(201,send(calendarChange,shift,csrf()).statusCode());
+            assertEquals(409,send(calendarChange,shift.replace("01:00","01:01"),csrf()).statusCode());
+            assertEquals(409,send(calendar+"?requestId="+UUID.randomUUID(),shift,csrf()).statusCode());
             var actual = json.readTree(send(calendar,null,null).body());
             assertEquals(2,actual.get("shifts").size());
             assertEquals(1,actual.get("revision").asInt());
-            assertEquals(201,send(calendar,"{\"revision\":1,\"shifts\":[]}",csrf()).statusCode());
+            assertEquals(201,send(calendar+"?requestId="+UUID.randomUUID(),"{\"revision\":1,\"shifts\":[]}",csrf()).statusCode());
             assertEquals(2,json.readTree(send(calendar,null,null).body()).get("revision").asInt());
+            assertEquals(1,json.readTree(send(calendarChange,shift,csrf()).body()).get("revision").asInt());
+            var pending = send(stale,null,null);
+            assertEquals(200,pending.statusCode());
+            assertTrue(pending.body().contains("test-lunch"));
+            assertFalse(pending.body().contains("123456"));
+            assertEquals("[]",send(stale+"&page=1",null,null).body());
+            assertEquals(400,send(stale+"&page=-1",null,null).statusCode());
             String sku = "companies/"+company+"/organization/skus/MEAL";
             String meal = """
                 {"effectiveAt":"2026-12-08T10:00:00+08:00","name":"套餐","category":"餐品","onSale":true}
@@ -584,7 +605,8 @@ class SessionTest {
             assertEquals(403,send(start,date,csrf()).statusCode());
             assertEquals(403, send(path, data, csrf()).statusCode());
             assertEquals(403,send(calendar,null,null).statusCode());
-            assertEquals(403,send(calendar,shift,csrf()).statusCode());
+            assertEquals(403,send(stale,null,null).statusCode());
+            assertEquals(403,send(calendarChange,shift,csrf()).statusCode());
             assertEquals(403,send(sku,meal,csrf()).statusCode());
         }
     }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StoreCalendar from './StoreCalendar.vue'
 import Members from './Members.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { postJson, request, RequestError, type Store } from './api'
@@ -7,6 +8,7 @@ interface Entry extends Store { region: string | null; statisticsStart: string |
 const props = defineProps<{company:string}>()
 const emit = defineEmits<{ expired:[] }>()
 const path = 'companies/'+props.company+'/organization/'
+const calendar = ref<Store>()
 const members = ref(false)
 const kind = ref<'regions'|'stores'>('regions')
 const query = ref('')
@@ -83,6 +85,8 @@ onUnmounted(() => { active = false })
 
 <template>
   <Members v-if="members" :company="company" @expired="emit('expired')" @back="members=false; load()"/>
+  <StoreCalendar v-else-if="calendar" :company="company" :store="calendar" @expired="emit('expired')"
+    @back="calendar=undefined; load(kind,page)"/>
   <div v-else class="org">
     <header>
       <h2>组织管理</h2>
@@ -131,6 +135,7 @@ onUnmounted(() => { active = false })
           </div>
           <button class="switch" v-if="kind==='regions'" @click="begin('store',entry)">新增门店</button>
           <button class="switch" v-else-if="!entry.statisticsStart" @click="begin('start',entry)">登记起始日</button>
+          <button class="switch" v-if="kind==='stores'" @click="calendar=entry">营业日历</button>
         </li>
       </ul>
       <nav v-if="page || entries.length>20" aria-label="组织翻页">
