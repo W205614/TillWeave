@@ -2,14 +2,16 @@ import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Barrier
 
 import psycopg
 
-from demo.generate import generate
+from demo.generate import delivery, generate
+from worker.declines import conclusion
 from worker.accounting import post
+from worker.backfill import backfill
 from worker.delivery import receive, scope
 from worker.metrics import Window
 from worker.publication import calculate, publish, StaleInput
@@ -45,6 +47,80 @@ class Publication(unittest.TestCase):
         with psycopg.connect(user="tw_api") as api:
             scope(api, tenant)
             return api.execute(sql, params).fetchall()
+
+    def test_decline_boundaries(self):
+        base = {"orders": 30, "net_fen": 100000, "exclusions": []}
+        current = {"net_fen": 80000, "exclusions": []}
+        self.assertEqual(conclusion(current, base, 2000, 30), "active")
+        self.assertEqual(conclusion(dict(current, net_fen=80001), base, 2000, 30), "withdrawn")
+        self.assertEqual(conclusion(dict(current, net_fen=0), base, 2000, 30), "active")
+        self.assertEqual(conclusion(current, dict(base, orders=29), 2000, 30), "withdrawn")
+        self.assertEqual(conclusion(current, dict(base, net_fen=0), 2000, 30), "withdrawn")
+        self.assertEqual(conclusion(current, dict(base, exclusions=["outside_hours"]), 2000, 30),
+                         "pending")
+
+    def test_decline_concurrency_and_correction(self):
+        windows = []
+        source = "decline"
+        for offset, count in [(-7, 100), (0, 70)]:
+            delivery(self.root / source, "A", offset, count)
+            day = "01" if offset == -7 else "08"
+            raw, files = load(self.root / source / f"A-2026-12-{day}")
+            data = dict(json.loads(raw), source=source)
+            receipt = receive(self.conn, FIRST, {"A"}, json.dumps(data).encode(), files)
+            post(self.conn, FIRST, {"A"}, receipt.delivery_id)
+            windows.append(Window("A", source, datetime.fromisoformat(data["start"]),
+                                  datetime.fromisoformat(data["end"])))
+        gate = Barrier(2, timeout=10)
+
+        def run(window):
+            with psycopg.connect(autocommit=True) as conn:
+                candidates = calculate(conn, FIRST, [window])
+                gate.wait()
+                return publish(conn, FIRST, candidates)[window]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            base, current = pool.map(run, windows)
+        sql = """
+            SELECT revision,conclusion,current_id,baseline_id FROM tw.decline
+            JOIN tw.decline_evidence USING(tenant_id,alert_id) WHERE source=%s ORDER BY revision
+        """
+        initial = [(1, "active", current, base)]
+        self.assertEqual(self.query(sql, (source,)), initial)
+        self.assertGreaterEqual(backfill(self.conn, FIRST, "A"), 2)
+        with self.assertRaises(LookupError):
+            backfill(self.conn, SECOND, "B")
+        publish(self.conn, FIRST, calculate(self.conn, FIRST, windows))
+        self.assertEqual(self.query(sql, (source,)), initial)
+        self.assertEqual(self.query(sql, (source,), SECOND), [])
+        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+            self.query("DELETE FROM tw.decline_evidence", ())
+        raw, files = load(self.root / "correction/A-2026-12-08")
+        manifest = json.dumps(dict(json.loads(raw), source=source)).encode()
+        receipt = receive(self.conn, FIRST, {"A"}, manifest, files)
+        post(self.conn, FIRST, {"A"}, receipt.delivery_id)
+        latest = "SELECT conclusion FROM tw.latest_decline WHERE source=%s"
+        self.assertEqual(self.query(latest, (source,)), [("pending",)])
+        updated = publish(self.conn, FIRST, calculate(self.conn, FIRST, windows[1:]))
+        self.assertEqual(self.query(sql, (source,)), initial)
+        previous = publish(self.conn, FIRST, calculate(self.conn, FIRST, windows[:1]))
+        self.assertEqual(self.query(sql, (source,)), initial + [
+            (2, "withdrawn", updated[windows[1]], previous[windows[0]])])
+        self.assertEqual(self.query(latest, (source,)), [("withdrawn",)])
+
+    def test_partial_and_complete_b_never_alert(self):
+        source = "gap"
+        window = dinner("B", source)
+        prior = Window("B", source, window.start - timedelta(days=7), window.end - timedelta(days=7))
+        raw, files = load(self.root / "first/B-2026-12-01")
+        manifest = json.dumps(dict(json.loads(raw), source=source)).encode()
+        receipt = receive(self.conn, FIRST, {"B"}, manifest, files)
+        post(self.conn, FIRST, {"B"}, receipt.delivery_id)
+        for partial in [True, False]:
+            self.ingest("B", source, partial)
+            publish(self.conn, FIRST, calculate(self.conn, FIRST, [prior, window]))
+            self.assertEqual(self.query("SELECT alert_id FROM tw.decline WHERE source=%s",
+                                        (source,)), [])
 
     def test_event_revisions(self):
         window = dinner("C", "history")
