@@ -59,7 +59,11 @@ public class TenantAccess {
     }
 
     public void audit(UUID actor, String action, UUID target) {
-        db.sql("insert into tw.audit(tenant_id,actor_id,action,target) values(tw.current_tenant(),?,?,?)")
-            .params(actor,action,target).update();
+        audit(actor,action,target,null);
+    }
+
+    public void audit(UUID actor, String action, UUID target, UUID request) {
+        db.sql("insert into tw.audit(tenant_id,actor_id,action,target,request_id) values(tw.current_tenant(),?,?,?,?)")
+            .params(actor,action,target,request).update();
     }
 }
