@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { clockLabel, clockSeconds, money, type Report } from './report'
 
 const { report } = defineProps<{ report: Report }>()
+const area = useId()
 const count = report.currentTrend.length - 1
 const point = ref(count)
 const all = [...report.currentTrend, ...report.baselineTrend].map(Number)
@@ -45,13 +46,13 @@ function locate(event: PointerEvent) {
       <div class="plot" @pointermove="locate" @pointerdown="locate">
         <svg viewBox="0 0 1000 180" preserveAspectRatio="none" aria-hidden="true">
           <defs>
-            <linearGradient id="area" x1="0" x2="0" y1="0" y2="1">
+            <linearGradient :id="area" x1="0" x2="0" y1="0" y2="1">
               <stop stop-color="#5754e9" stop-opacity=".20"/>
               <stop offset="1" stop-color="#5754e9" stop-opacity=".01"/>
             </linearGradient>
           </defs>
           <path v-for="i in 5" :key="i" :d="`M0 ${(i-1)*45}H1000`" stroke="#dfe3ed" stroke-dasharray="6 6"/>
-          <polygon :points="`0,180 ${line(report.currentTrend)} 1000,180`" fill="url(#area)"/>
+          <polygon :points="`0,180 ${line(report.currentTrend)} 1000,180`" :fill="'url(#'+area+')'"/>
           <polyline :points="line(report.baselineTrend)" stroke="#7389a3" stroke-dasharray="6 5"/>
           <polyline :points="line(report.currentTrend)" stroke="#5754e9"/>
         </svg>

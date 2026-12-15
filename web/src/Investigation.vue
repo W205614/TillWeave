@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId } from 'vue'
 import { request, RequestError } from './api'
 import InquiryCard from './InquiryCard.vue'
-import { clockLabel, clockSeconds, money, windowLabel, stamp, type Row, type Report } from './report'
+import { clockLabel, clockSeconds, money, windowLabel, stamp, type Row, type Report, type EvidenceTarget } from './report'
 
 type Sales = { paid: string; orders: number; units: string }
 type Segment = { start: number; end: number; state: string; current: string; baseline: string; change: string }
@@ -17,8 +17,11 @@ type Entry = {
 }
 type Page = { events: Entry[]; more: boolean; stale: boolean }
 
-const { row, company, report } = defineProps<{ row: Row; company: string; report: Report }>()
-const emit = defineEmits<{ close: []; expired: []; handle: [] }>()
+const { row, company, report, target } = defineProps<{
+  row: Row; company: string; report: Report; target?:EvidenceTarget
+}>()
+const title = useId()
+const emit = defineEmits<{ close: []; expired: []; handle: []; locate:[target:EvidenceTarget]; refresh:[] }>()
 const dialog = ref<HTMLDialogElement>()
 const result = shallowRef<Findings>()
 const active = computed(() => result.value?.products.find(p => p.sku === result.value?.selected))
@@ -63,7 +66,7 @@ async function fetchData<T>(path: string, query: URLSearchParams) {
   }
 }
 
-async function investigate(sku?: string) {
+async function investigate(sku?: string, focus?: EvidenceTarget) {
   const query = new URLSearchParams(pair)
   requestedSku.value = sku
   if (sku) query.set('sku',sku)
@@ -72,7 +75,13 @@ async function investigate(sku?: string) {
   const data = await fetchData<Findings>('investigation',query)
   if (!data) return
   result.value = data
-  await load(data.segments.length ? 'line' : 'payment',false)
+  if (focus && focus.kind!=='store' && !data.stale) {
+    const detail = focus.kind!=='line' || data.segments.length
+    await load(detail ? focus.kind : 'payment',false,focus.range)
+    await nextTick()
+    const section = focus.kind==='line' && (!focus.range || !detail) ? '.product[aria-pressed=true]' : '.records'
+    dialog.value?.querySelector(section)?.scrollIntoView({block:'center'})
+  } else await load(data.segments.length ? 'line' : 'payment',false)
 }
 
 async function load(type: Kind, baseline: boolean, range?: Range, index = 0) {
@@ -116,16 +125,16 @@ function selectRange() {
 
 onMounted(() => {
   dialog.value?.showModal()
-  investigate()
+  investigate(target?.sku,target)
 })
 onUnmounted(() => pending?.abort())
 </script>
 
 <template>
-  <dialog ref="dialog" aria-labelledby="shop-title" @close="emit('close')">
+  <dialog ref="dialog" :aria-labelledby="title" @close="emit('close')">
     <header class="top">
-      <h2 id="shop-title">{{ row.store.name }} · 门店分析</h2>
-      <button @click="dialog?.close()">返回总览</button>
+      <h2 :id="title">{{ row.store.name }} · 门店分析</h2>
+      <button @click="dialog?.close()">{{ target ? '返回调查' : '返回总览' }}</button>
     </header>
     <div class="content">
       <small>{{ report.day }} 对比 {{ report.baselineDay }} · {{ windowLabel(report) }} · 北京时间 · {{ report.source }}</small>
@@ -133,18 +142,19 @@ onUnmounted(() => pending?.abort())
       <p v-else-if="!result" aria-live="polite">正在读取两期证据…</p>
       <template v-if="result">
         <p class="gap" v-if="result.stale || entries?.stale">已有新输入，以下为原版本证据。请返回总览刷新。</p>
-        <button v-else-if="row.alert?.conclusion==='active'" @click="emit('handle')">查看并处理本次告警</button>
+        <button v-else-if="!target && row.alert?.conclusion==='active'" @click="emit('handle')">查看并处理本次告警</button>
         <div class="impact">
           <div>净销售变化<strong>{{ money(row.difference) }}</strong></div>
           <div>支付变化<strong>{{ money(result.paidChange) }}</strong></div>
           <div>退款变化<strong>{{ money(result.refundChange) }}</strong></div>
         </div>
-        <InquiryCard v-if="!result.stale && !entries?.stale" :company="company" :report="report" :row="row"
+        <InquiryCard v-if="!target && !result.stale && !entries?.stale" :company="company" :report="report" :row="row"
                      :key="JSON.stringify(selection)" :selection="selection"
+                     @locate="emit('locate',$event)" @refresh="emit('refresh')"
                      @expired="emit('expired')"/>
         <article class="panel">
           <h3>商品实付贡献</h3>
-          <button v-if="selection" @click="investigate()">恢复整店调查</button>
+          <button v-if="selection && !target" @click="investigate()">恢复整店调查</button>
           <small>仅拆分支付，退款未分配到商品。待核金额本期 {{ money(result.pending) }}，上周 {{ money(result.baselinePending) }}。</small>
           <button class="product" v-for="item in result.products" :key="item.sku"
                   :aria-pressed="item.sku === result.selected" @click="investigate(item.sku)">
