@@ -55,7 +55,7 @@ if sh ops/database.sh restore "$dir"; then
 fi
 if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
     cp -r /db /tmp/fault
-    echo "SELECT 1/0;" >> /tmp/fault/migrations/030_daily_coverage.sql
+    echo "SELECT 1/0;" >> /tmp/fault/migrations/031_notice_read.sql
     PGPASSWORD=$(cat /run/secrets/db_migrate)
     export PGPASSWORD
     sh /tmp/fault/migrate.sh'; then
@@ -63,7 +63,7 @@ if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
     exit 1
 fi
 test "$(sql "select to_regprocedure('tw.day_conflicts(uuid[],date,date)') is null")" = t
-test "$(sql "select max(version),to_regclass('tw.continuous_inventory') is null,to_regclass('tw.pending_deliveries') is null,to_regclass('tw.primary_source') is null,to_regclass('tw.daily_target') is null from tw.migration")" = '21|t|t|t|t'
+test "$(sql "select max(version),to_regclass('tw.continuous_inventory') is null,to_regclass('tw.pending_deliveries') is null,to_regclass('tw.primary_source') is null,to_regclass('tw.daily_target') is null,to_regclass('tw.notice_read') is null from tw.migration")" = '21|t|t|t|t|t'
 test "$before" = "$(check_data)"
 test "$(sql "select count(*) from information_schema.columns where table_schema='tw' and table_name='handling' and column_name='deadline'")" = 0
 compose run --rm -T --no-deps migrate
@@ -71,6 +71,7 @@ test "$(sql 'select max(version) from tw.migration')" = "$(ls db/migrations/*.sq
 test "$before" = "$(check_data)"
 test "$(sql "select count(*) from tw.handling where note='legacy' and deadline is null and deadline_action='KEEP'")" = 1
 test "$(sql "select count(*) from tw.primary_source")" = 0
+test "$(sql "select count(*) from tw.notice_read")" = 0
 test "$(sql "set role tw_api; select count(*) from tw.day_conflicts('{}'::uuid[],'2026-12-08','2026-12-08')")" = 0
 test "$(sql "select count(*) from tw.daily_target")" = 0
 test "$(sql "select count(*) from tw.metric_version where primary_version is not null")" = 0

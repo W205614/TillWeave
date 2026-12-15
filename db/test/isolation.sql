@@ -7,6 +7,13 @@ BEGIN
     ASSERT NOT pg_has_role('tw_migrate','MEMBER');
     ASSERT NOT has_schema_privilege('tw','CREATE');
     ASSERT NOT has_table_privilege('tw.migration','SELECT');
+    IF current_user='tw_api' THEN
+        ASSERT row_security_active('tw.notice_read');
+        ASSERT NOT has_column_privilege('tw.notice_read','read_at','INSERT');
+        ASSERT NOT has_table_privilege('tw.notice_read','UPDATE,DELETE');
+    ELSE
+        ASSERT NOT has_table_privilege('tw.notice_read','SELECT,INSERT,UPDATE,DELETE');
+    END IF;
     ASSERT NOT EXISTS (SELECT FROM tw.tenant);
     ASSERT NOT EXISTS (SELECT FROM tw.store);
     ASSERT NOT EXISTS (SELECT FROM tw.region);

@@ -10,8 +10,8 @@ interface Evidence {
   net:string|null; priorNet:string|null; priorOrders:number|null; definition:number
   latestRevision:number; latestConclusion:string
 }
-const { company, row, report, alert } = defineProps<{company:string; row:Pick<Row,'store'>; report:Pick<Report,'day'|'baselineDay'|'start'|'end'|'source'>; alert:Alert}>()
-const emit = defineEmits<{ close:[]; expired:[]; refresh:[]; updated:[status:string,owner:string|null] }>()
+const { company, row, report, alert, focus } = defineProps<{company:string; row:Pick<Row,'store'>; report:Pick<Report,'day'|'baselineDay'|'start'|'end'|'source'>; alert:Alert; focus?:string}>()
+const emit = defineEmits<{ close:[]; expired:[]; refresh:[]; updated:[status:string,owner:string|null,version:number] }>()
 const dialog = ref<HTMLDialogElement>()
 const controller = new AbortController()
 const history = ref<Evidence[]>([])
@@ -69,8 +69,8 @@ onUnmounted(() => controller.abort())
         </details>
       </article>
       <Handling v-if="history.length" :alert="alert" :company="company" :store="row.store.name"
-                :day="report.day" :start="report.start" @expired="emit('expired')"
-                @refresh="emit('refresh')" @updated="(s,o)=>emit('updated',s,o)"/>
+                :day="report.day" :start="report.start" :focus="focus" @expired="emit('expired')"
+                @refresh="emit('refresh')" @updated="(s,o,v)=>emit('updated',s,o,v)"/>
       <p v-if="error" role="alert">{{ error }}</p>
       <button v-if="error || (history.at(-1)?.revision ?? 1)>1" class="switch" :disabled="busy" @click="load">
         {{ error ? '重试' : '较早证据' }}

@@ -55,6 +55,16 @@ if __name__ == "__main__":
         windows += load(conn, root / "correction", first, {"A"}, "correction")
         if "--inquiry" in sys.argv:
             windows += inquiry_windows(conn, root, first)
+        if "--notices" in sys.argv:
+            # The demo dinner can still be in progress on D+7. Exercise reminders on a completed lunch.
+            lunch = root / "lunch"
+            delivery(lunch, "A", -7, 100, start_hour=12)
+            delivery(lunch, "A", 0, 60, start_hour=12)
+            if sys.argv[1] in ("next", "review"):
+                delivery(lunch, "A", 1, 80, start_hour=12)
+            if sys.argv[1] == "review":
+                delivery(lunch, "A", 7, 95, start_hour=12)
+            windows += load(conn, lunch, first, {"A"}, "lunch")
         publish(conn, first, calculate(conn, first, windows))
         windows = load(conn, root / "second", second, {"A"}, continuous_inventory=evidence)
         publish(conn, second, calculate(conn, second, windows))
