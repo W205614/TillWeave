@@ -28,7 +28,9 @@ const actions:Record<string,string> = {
   ADMIN_ASSIGNED:'指定管理员',TENANT_DISABLED:'停用企业'
 }
 const results:Record<string,string> = {
-  committed:'已提交',queued:'排队中', running:'执行中', succeeded:'成功', rejected:'已拒绝',
+  complete:'调查完成',gap:'数据未齐',cancelled:'已取消',timeout:'调查超时',not_configured:'模型未配置',
+  provider:'模型服务异常',invalid_output:'响应校验失败',unavailable:'调查服务不可用',
+  access_or_version_changed:'授权或版本已变化',committed:'已提交',queued:'排队中', running:'执行中', succeeded:'成功', rejected:'已拒绝',
   waiting:'待补齐', stale:'已过期', failed:'失败'
 }
 let applied = new URLSearchParams()
