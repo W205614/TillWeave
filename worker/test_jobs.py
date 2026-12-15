@@ -78,6 +78,35 @@ class Jobs(unittest.TestCase):
         execute(self.conn, claim(self.conn))
         self.assertIsNone(claim(self.conn))
 
+    def test_queued_request_loses_access(self):
+        with psycopg.connect(user="tw_migrate", autocommit=True) as admin:
+            actor, = admin.execute("""
+                INSERT INTO tw.account(login,password_hash) VALUES ('batch','disabled')
+                RETURNING account_id
+            """).fetchone()
+            admin.execute("""
+                INSERT INTO tw.member(tenant_id,account_id,role,can_recompute) VALUES (%s,%s,'DATA',true)
+            """, (FIRST, actor))
+            admin.execute("""
+                INSERT INTO tw.store_grant SELECT tenant_id,%s,store_id FROM tw.store
+                WHERE code='A' AND tenant_id=%s
+            """, (actor, FIRST))
+            window = dinner("A", "restricted")
+            submit(self.conn, FIRST, window, actor)
+            lease = claim(self.conn)
+            admin.execute("UPDATE tw.member SET can_recompute=false WHERE account_id=%s", (actor,))
+            with self.assertRaises(PermissionError):
+                execute(self.conn, lease)
+            self.assertEqual(admin.execute("""
+                SELECT state,version_id FROM tw.recompute WHERE job_id=%s
+            """, (lease.job,)).fetchone(), ("failed", None))
+            admin.execute("UPDATE tw.member SET can_recompute=true WHERE account_id=%s", (actor,))
+            submit(self.conn, FIRST, window, actor)
+            self.assertIsNotNone(execute(self.conn, claim(self.conn)))
+            submit(self.conn, FIRST, dinner("B", "restricted"), actor)
+            with self.assertRaises(PermissionError):
+                execute(self.conn, claim(self.conn))
+
     def test_disabled_before_execution(self):
         window = dinner("C", "disabled")
         job = submit(self.conn, FIRST, window)

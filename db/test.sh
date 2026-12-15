@@ -68,6 +68,11 @@ if [ "$mode" = web ]; then
         -e TW_JDBC_URL=jdbc:postgresql://127.0.0.1/tillweave -e TW_API_PASSWORD= \
         --entrypoint java "$image" -jar target/api-0.1.0-SNAPSHOT.jar)
     trap 'docker stop -t 5 "$api" "$db" >/dev/null' EXIT
+    consumer=$(docker run --rm -d --network "container:$db" \
+        -v "$source_dir/../worker:/app/worker:ro" \
+        -e PGHOST=127.0.0.1 -e PGDATABASE=tillweave -e PGUSER=tw_worker \
+        --entrypoint python "$worker" -m worker.run)
+    trap 'docker stop -t 5 "$consumer" "$api" "$db" >/dev/null' EXIT
     TW_API_ORIGIN="http://$(docker port "$db" 8080/tcp)"
     export TW_API_ORIGIN
     cd ../web

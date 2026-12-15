@@ -30,11 +30,12 @@ class MemberAdmin {
     }
 
     enum Role { HQ, REGION, ANALYST, MANAGER, DATA, AUDITOR }
-    record Assignment(Role role, Set<UUID> regions, Set<UUID> stores, Boolean canExport) {
+    record Assignment(Role role, Set<UUID> regions, Set<UUID> stores, Boolean canExport, Boolean canRecompute) {
         Assignment {
             if (role == null || regions == null || stores == null ||
                 regions.contains(null) || stores.contains(null) ||
                 (Boolean.TRUE.equals(canExport) && (role == Role.DATA || role == Role.AUDITOR)) ||
+                (Boolean.TRUE.equals(canRecompute) && role != Role.DATA) ||
                 (role == Role.MANAGER && (!regions.isEmpty() || stores.isEmpty())) ||
                 (role == Role.REGION && (regions.isEmpty() || !stores.isEmpty()))) {
                 throw new IllegalArgumentException("Invalid grant");
@@ -68,8 +69,12 @@ class MemberAdmin {
                         .query(UUID.class).single()
                     : db.sql("select tw.linkable_account(?)").param(request.existingAccount())
                         .query(UUID.class).optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-                db.sql("insert into tw.member(tenant_id,account_id,role,can_export) values(tw.current_tenant(),?,?,?)")
-                    .params(member,request.assignment().role().name(),Boolean.TRUE.equals(request.assignment().canExport())).update();
+                var assignment = request.assignment();
+                db.sql("""
+                    insert into tw.member(tenant_id,account_id,role,can_export,can_recompute)
+                    values(tw.current_tenant(),?,?,?,?)
+                    """).params(member,assignment.role().name(),Boolean.TRUE.equals(assignment.canExport()),
+                        Boolean.TRUE.equals(assignment.canRecompute())).update();
                 grant(member,request.assignment());
                 access.audit(actor.id(),"MEMBER_ENROLLED",member);
                 return Map.of("accountId",member);
@@ -100,10 +105,11 @@ class MemberAdmin {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);
             }
             int changed = assignment == null
-                ? db.sql("update tw.member set active=false,can_export=false where account_id=? and role<>'ADMIN'")
+                ? db.sql("update tw.member set active=false,can_export=false,can_recompute=false where account_id=? and role<>'ADMIN'")
                     .param(member).update()
-                : db.sql("update tw.member set active=true,role=?,can_export=? where account_id=? and role<>'ADMIN'")
-                    .params(assignment.role().name(),Boolean.TRUE.equals(assignment.canExport()),member).update();
+                : db.sql("update tw.member set active=true,role=?,can_export=?,can_recompute=? where account_id=? and role<>'ADMIN'")
+                    .params(assignment.role().name(),Boolean.TRUE.equals(assignment.canExport()),
+                        Boolean.TRUE.equals(assignment.canRecompute()),member).update();
             if (changed == 0) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND);
             }
