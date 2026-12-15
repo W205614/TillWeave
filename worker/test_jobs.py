@@ -36,6 +36,17 @@ class Jobs(unittest.TestCase):
         self.assertEqual(released.job, locked)
         execute(self.conn, released)
 
+    def test_claim_during_report(self):
+        job = submit(self.conn, FIRST, dinner("A", "reader"))
+        with psycopg.connect(user="tw_api") as reader:
+            scope(reader, FIRST)
+            self.assertIsNotNone(reader.execute(
+                "SELECT FROM tw.tenant WHERE tenant_id=%s FOR SHARE", (FIRST,)).fetchone())
+            lease = claim(self.conn)
+        self.assertIsNotNone(lease)
+        self.assertEqual(lease.job, job)
+        execute(self.conn, lease)
+
     def test_expiration_and_replay(self):
         w = dinner("A", "expire")
         gate = Barrier(2, timeout=10)
@@ -74,6 +85,12 @@ class Jobs(unittest.TestCase):
             ).fetchone(), ("succeeded", actual))
 
     def test_fair_claim(self):
+        with psycopg.connect(user="tw_api") as reader:
+            scope(reader, FIRST)
+            reader.execute("SELECT FROM tw.tenant WHERE tenant_id=%s FOR SHARE", (FIRST,))
+            self.check_fair_claim()
+
+    def check_fair_claim(self):
         for source in ("bulk1","bulk2","bulk3"):
             submit(self.conn, FIRST, dinner("A", source))
         small = submit(self.conn, SECOND, dinner("A", "small"))

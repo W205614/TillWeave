@@ -78,6 +78,17 @@ class Uploads(unittest.TestCase):
                        (f"2026-12-08 {at}+08", job))
         return job
 
+    def test_claim_during_report(self):
+        job = self.enqueue("reader")
+        with psycopg.connect(user="tw_api") as reader:
+            scope(reader, FIRST)
+            self.assertIsNotNone(reader.execute(
+                "SELECT FROM tw.tenant WHERE tenant_id=%s FOR SHARE", (FIRST,)).fetchone())
+            lease = claim(self.conn)
+        self.assertIsNotNone(lease)
+        self.assertEqual(lease.job, job)
+        execute(self.conn, lease)
+
     def test_acceptance_time_survives_queue_and_retry(self):
         job = self.accepted("cutoff", "19:59:59.999999")
         claim(self.conn)
