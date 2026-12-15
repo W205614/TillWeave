@@ -1,6 +1,6 @@
 # TillWeave
 
-TillWeave 面向多门店企业的运营人员和店长，用于核查销售变化和数据缺口。登录选择企业后，可在授权范围内对照同店净销售，查看分时商品、库存和交易证据。CSV 导入、重算、汇总导出需要分别授权。模型调用尚未开放。
+TillWeave 面向多门店企业的运营人员和店长，用于核查销售变化和数据缺口。登录选择企业后，可在授权范围内对照同店净销售，查看分时商品、库存和交易证据。CSV 导入、重算、汇总导出需要分别授权。可选的只读调查服务会根据销售变化核对商品、库存或退款证据。
 
 ## 快速验证
 
@@ -229,6 +229,23 @@ CSV 使用带 BOM 的 UTF-8，文本字段按双引号转义。公式型文本�
 `assignment` 包含 `role`、区域 UUID 数组 `regions` 和门店 UUID 数组 `stores`。店长 `MANAGER` 只分配门店，区域经理 `REGION` 只分配区域，两者都必须有范围。总部运营 `HQ`、分析师 `ANALYST`、数据管理员 `DATA` 与审计员 `AUDITOR` 可按需分配范围。授予范围不代表授予全部功能。
 
 在成员路径后追加 `/{accountId}/access`，以 POST 直接提交新的分配对象，可替换授权或恢复成员。追加 `/{accountId}/revoke` 并 POST 可撤回本企业全部授权。任一目标不可见或停用时分配整笔回滚，返回 404。企业管理员不能通过此接口指定或修改管理员。
+
+## 启动完整应用
+
+使用 Docker Compose v2.30+ 和 Linux 容器。首次安装选择独立项目和新卷，从受限机密管理器提供四个不同的单行随机值 `TW_DB_ADMIN`、`TW_DB_MIGRATE`、`TW_DB_API`、`TW_DB_WORKER`。各服务只读取需要的机密。数据库初始化时设置角色口令，后续启动必须使用相同的值。禁止在已有数据库上重跑初始化脚本。早期仅数据库的卷需由管理员先为 tw_api、tw_worker 设置独立口令，升级前备份。
+
+```sh
+export COMPOSE_PROJECT_NAME=tillweave-app-dev
+docker compose -f compose.yml -f compose.app.yml config -q
+docker compose -f compose.yml -f compose.app.yml up -d --build --wait
+docker compose -f compose.yml -f compose.app.yml ps -a
+```
+
+打开 [本机入口](http://127.0.0.1:8080/)。默认只发布本机网页端口，可用 `TW_WEB_PORT` 改变端口。首次创建平台管理员时单独运行 `docker compose -f compose.yml -f compose.app.yml run --rm --no-deps api --init-platform`，按[平台管理](#平台管理)操作。迁移未成功时不要启动业务服务。更新已有环境前应先停止写入并验证备份。
+
+需要调查服务时，在所有命令的子命令前追加 `-f compose.agent.yml`。另提供随机内部令牌 `TW_AGENT_TOKEN` 以及指向构建上下文外受限文件的 `TW_MODEL_KEY_FILE`。使用外部模型前确认授权与费用。调查服务健康检查只验证本地配置，不代表模型可用。未启用时仍可使用手工下钻。
+
+日常停止开发栈使用 `docker compose -f compose.yml -f compose.app.yml stop`，再次启动使用相同项目名、配置与机密。保留数据卷。数据库、Worker、API 和调查服务均不向宿主机映射端口。
 
 ## 启动开发数据库
 
