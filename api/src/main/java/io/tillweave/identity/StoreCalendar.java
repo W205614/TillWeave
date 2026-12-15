@@ -55,7 +55,7 @@ class StoreCalendar {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     Calendar update(@PathVariable UUID company, @PathVariable UUID store, @PathVariable LocalDate day,
-                    Principal user, HttpSession session, @RequestBody Calendar change) {
+                    Principal user, HttpSession session, @RequestParam UUID requestId, @RequestBody Calendar change) {
         var actor = access.current(session,user,company);
         actor.require("ADMIN");
         if (change.revision()==null || change.revision()<0 || change.shifts()==null) throw invalid();
@@ -70,19 +70,23 @@ class StoreCalendar {
                     || previous!=null && shift.opens().isBefore(previous)) throw invalid();
             previous = shift.closes();
         }
-        if (!current(store,day).revision().equals(change.revision())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT);
-        }
-        int written = db.sql("""
-            insert into tw.store_calendar(tenant_id,store_id,business_date,revision,region_id,shift_hours)
-            select tenant_id,store_id,?,?,region_id,array(
-                select tstzrange(opens,closes,'[)') from jsonb_to_recordset(?::jsonb)
-                as shifts(opens timestamptz,closes timestamptz) order by opens)
-            from tw.store where store_id=? on conflict do nothing
-            """).params(day,change.revision()+1,json.writeValueAsString(change.shifts()),store).update();
-        if (written==0) throw new ResponseStatusException(HttpStatus.CONFLICT);
-        access.audit(actor.id(),"CALENDAR_UPDATED",store);
-        return new Calendar(change.revision()+1,change.shifts());
+        var revision = current(store,day).revision();
+        String input = store+":"+day+":"+json.writeValueAsString(change);
+        var receipt = access.change(actor.id(),"CALENDAR_UPDATED",requestId,input,() -> {
+            if (!revision.equals(change.revision())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT);
+            }
+            int written = db.sql("""
+                insert into tw.store_calendar(tenant_id,store_id,business_date,revision,region_id,shift_hours)
+                select tenant_id,store_id,?,?,region_id,array(
+                    select tstzrange(opens,closes,'[)') from jsonb_to_recordset(?::jsonb)
+                    as shifts(opens timestamptz,closes timestamptz) order by opens)
+                from tw.store where store_id=? on conflict do nothing
+                """).params(day,change.revision()+1,json.writeValueAsString(change.shifts()),store).update();
+            if (written==0) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            return new TenantAccess.Receipt(store,change.revision()+1);
+        });
+        return new Calendar(Math.toIntExact(receipt.version()),change.shifts());
     }
 
     private static ResponseStatusException invalid() {
