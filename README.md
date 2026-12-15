@@ -2,6 +2,40 @@
 
 TillWeave 面向多门店企业的运营人员和店长，用于核查销售变化和数据缺口。登录选择企业后，可在授权范围内对照同店净销售，查看分时商品、库存和交易证据。CSV 导入、重算、汇总导出需要分别授权。可选的只读调查服务会根据销售变化核对商品、库存或退款证据。
 
+[启动完整应用](#启动完整应用) · [导入空库演示](#导入空库演示) · [开发与测试](CONTRIBUTING.md) · [升级与恢复](docs/recovery.md)
+
+## 从销售下降查到门店证据
+
+演示数据中，总部能看两家门店。B 店只交付了一半订单，暂时无法比较。两期都只计入 A 店，净销售从 1,960 元降到 1,260 元。待核实的经营告警和待补传的数据缺口分开跟进。
+
+![桌面总览显示可比门店 1 家，A 店少 700 元，B 店等待第二片订单](docs/images/demo-overview.png)
+
+选中 A 店，先核对支付少了 600 元、退款多了 100 元。招牌饭的支付金额少了 480 元。缺货期间比上周同期少卖 14 份，缺货前也已少卖 8 份。店长可以据此核实备货和客流，再记录措施、次日观察并在下周同段复盘。仅凭缺货时段的差额无法确定损失原因。
+
+<details>
+<summary>查看窄屏下的商品与库存明细（合成数据）</summary>
+
+![窄屏门店分析，招牌饭缺货前和缺货期间的销量分别减少 8 份和 14 份](docs/images/demo-store.png)
+
+</details>
+
+## 服务与数据流
+
+```mermaid
+flowchart LR
+    user[浏览器] --> web[Vue 与 Nginx]
+    web -->|同源 API| api[Spring Boot]
+    api -->|会话授权后的业务操作| db[(PostgreSQL)]
+    worker[Python Worker] -->|领取任务与发布版本| db
+    migrate[一次性迁移] --> db
+    api -.->|只读调查| agent[可选 Python Agent]
+    agent -.->|脱敏事实| model[外部模型]
+```
+
+API 复核企业与门店权限，Worker 处理文件和重算任务。两者使用独立数据库角色，按事务设置租户。调查服务没有数据库凭据，由 API 校验每次取证的范围和版本。未配置调查服务时仍可手工核查。
+
+当前开发配置使用单机 Compose、本机回环端口和服务器会话。窄屏截图来自 Chromium 模拟视口。真机网络访问、跨正式版本升级与生产容量尚未验证。[本机混合负载](CONTRIBUTING.md#本机混合负载)记录了测试条件和结果。
+
 ## 快速验证
 
 安装 Docker（Linux 容器）和 POSIX shell，在仓库根目录运行以下命令。Windows 可使用 Git Bash。
@@ -240,6 +274,8 @@ docker compose -f compose.yml -f compose.app.yml config -q
 docker compose -f compose.yml -f compose.app.yml up -d --build --wait
 docker compose -f compose.yml -f compose.app.yml ps -a
 ```
+
+仅需验证启动、迁移、演示金额和故障隔离时，可直接运行 [`sh db/test-app.sh`](CONTRIBUTING.md#验证完整应用)。它使用独立项目、临时数据库和自动生成的测试机密，退出后停止服务。
 
 打开 [本机入口](http://127.0.0.1:8080/)。默认只发布本机网页端口，可用 `TW_WEB_PORT` 改变端口。首次创建平台管理员时单独运行 `docker compose -f compose.yml -f compose.app.yml run --rm --no-deps api --init-platform`，按[平台管理](#平台管理)操作。迁移未成功时不要启动业务服务。更新已有环境前应先停止写入并验证备份。
 
