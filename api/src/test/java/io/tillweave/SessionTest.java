@@ -93,6 +93,7 @@ class SessionTest {
             assertEquals(204,send("login","username=observer&password="+password,csrf()).statusCode());
             assertEquals(200,send("session/companies/"+company,"",csrf()).statusCode());
             assertEquals(403,send(tenant+"/overview",null,null).statusCode());
+            assertEquals(403,send(tenant+"/overview/windows",null,null).statusCode());
             assertEquals(403,send(tenant+"/uploads?store="+UUID.randomUUID(),null,null).statusCode());
             String path = tenant+"/audit?action=EXAMPLE";
             var page = json.readTree(send(path,null,null).body());
@@ -577,6 +578,23 @@ class SessionTest {
             assertEquals("A", a.get(0).get("code").asString());
             assertEquals("B", a.get(1).get("code").asString());
             String overview = "companies/"+first+"/overview";
+            String windows = overview+"/windows";
+            var published = send(windows+"?day=2026-12-08",null,null);
+            assertEquals(200,published.statusCode());
+            var options = json.readTree(published.body()).get("windows");
+            assertEquals(3,options.size());
+            assertEquals("demo",options.get(0).get("source").asString());
+            assertEquals(2,options.get(0).get("stores").asInt());
+            assertEquals("correction",options.get(1).get("source").asString());
+            assertEquals("refund",options.get(2).get("source").asString());
+            assertFalse(published.body().contains("amounts"));
+            var only = windows+"?store="+a.get(1).get("id").asString();
+            assertEquals(0,json.readTree(send(only+"&q=ref",null,null).body()).get("windows").size());
+            assertEquals(2,json.readTree(send(only,null,null).body()).get("windows").size());
+            assertEquals(404,send(windows+"?store="+UUID.randomUUID(),null,null).statusCode());
+            assertEquals(400,send(windows+"?page=-1",null,null).statusCode());
+            assertEquals(400,send(windows+"?q=%25",null,null).statusCode());
+            assertEquals(0,json.readTree(send(windows+"?page=1",null,null).body()).get("windows").size());
             var report = send(overview,null,null);
             assertEquals(200,report.statusCode(),report.body());
             var data = json.readTree(report.body());
@@ -723,6 +741,9 @@ class SessionTest {
             assertEquals(1, b.size());
             assertNotEquals(a.get(0).get("id"),b.get(0).get("id"));
             assertEquals(403,send(overview,null,null).statusCode());
+            assertEquals(403,send(windows,null,null).statusCode());
+            assertEquals(0,json.readTree(send(windows.replace(first,second)+"?q=ref",null,null).body())
+                .get("windows").size());
             assertEquals(403, send(scope,null,null).statusCode());
             seed.executeUpdate("""
                 update tw.member set active=false where tenant_id='b0000000-0000-0000-0000-000000000002'
@@ -736,6 +757,8 @@ class SessionTest {
                 """);
             assertEquals(0, json.readTree(send(scope,null,null).body()).get("stores").size());
             assertEquals(404,send(onlyB,null,null).statusCode());
+            assertEquals(404,send(only,null,null).statusCode());
+            assertEquals(0,json.readTree(send(windows,null,null).body()).get("windows").size());
             assertEquals(404,send(investigation,null,null).statusCode());
             assertEquals(404,send(slice,null,null).statusCode());
             assertEquals(0,json.readTree(send(overview,null,null).body()).get("rows").size());

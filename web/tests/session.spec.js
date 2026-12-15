@@ -188,8 +188,17 @@ async function enter(page, user) {
   await page.getByRole('button',{ name:'甲企业' }).click()
 }
 
+async function selectDinner(page) {
+  await page.getByRole('button',{name:'选择已发布时段'}).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button',{name:'查全部日期'}).click()
+  await dialog.getByRole('button',{name:/demo.*2026-12-08.*18:00–20:00/}).click()
+  await expect(page.locator('.summary')).toContainText('北京时间 · demo')
+}
+
 async function correction(page) {
   await enter(page,'captain')
+  await expect(page.locator('.summary')).toBeVisible()
   await page.getByLabel('来源').fill('correction')
   const next = page.waitForResponse(r => r.url().includes('overview?') && r.url().includes('source=correction'))
   await page.getByRole('button',{name:'查询',exact:true}).click()
@@ -198,6 +207,7 @@ async function correction(page) {
 
 test('总部指派、店长并发核实和手机记录措施', async ({page,browser}) => {
   await enter(page,'dispatcher')
+  await selectDinner(page)
   await page.getByRole('button',{name:/净销售下降 · 有效/}).click()
   await page.getByRole('button',{name:'分派负责人'}).click()
   await page.getByRole('combobox',{name:'负责人',exact:true}).selectOption({label:'captain'})
@@ -210,6 +220,7 @@ test('总部指派、店长并发核实和手机记录措施', async ({page,brow
   await stale.goto('/')
   await stale.getByRole('button',{ name:'甲企业' }).click()
   for (const tab of [phone,stale]) {
+    await selectDinner(tab)
     await tab.getByRole('button',{name:/净销售下降 · 有效/}).click()
     await tab.getByRole('button',{name:'确认异常'}).click()
   }
@@ -231,6 +242,7 @@ test('总部指派、店长并发核实和手机记录措施', async ({page,brow
   await mobile.close()
   await page.reload()
   await page.getByRole('button',{ name:'甲企业' }).click()
+  await selectDinner(page)
   await page.getByRole('button',{name:/净销售下降 · 有效 · 已处理/}).click()
   await expect(page.getByText('晚高峰前核对招牌饭备货')).toBeVisible()
   await page.getByRole('button',{name:'返回总览'}).click()
@@ -344,6 +356,56 @@ async function lateWindows(page, submit, last) {
   await page.screenshot({path:'test-results/night-390.png'})
 }
 
+async function lunchWindow(page, submit, last) {
+  const start = '2026-12-09T11:15:25+08:00'
+  const end = '2026-12-09T13:45:05+08:00'
+  const manifest = {store:'B',source:'lunch_pos',batch:'midday',revision:1,start,end,deadline:end,files:[
+    {file:'payment-1.csv',rows:1,amount_fen:1350},
+    {file:'refund-1.csv',rows:0,amount_fen:0}
+  ]}
+  await submit([
+    {name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(manifest))},
+    {name:'payment-1.csv',mimeType:'text/csv',buffer:Buffer.from(
+      `order_id,payment_id,paid_at,amount_fen\nM,P,${start},1350`)},
+    {name:'refund-1.csv',mimeType:'text/csv',buffer:Buffer.from('order_id,refund_id,refunded_at,amount_fen')}
+  ])
+  await expect(last).toContainText('midday · 修订',{timeout:12000})
+  await expect(last).toContainText('发布完成')
+  await page.getByRole('button',{name:'返回总览'}).click()
+  await page.getByRole('button',{name:'选择已发布时段'}).click()
+  const picker = page.getByRole('dialog')
+  await expect(picker.locator('.option')).toHaveCount(3)
+  await expect(picker).toContainText('次日 00:00')
+  await picker.getByLabel('来源关键字').fill('lunch')
+  await picker.getByRole('button',{name:'查找时段'}).click()
+  await expect(picker.locator('.option')).toHaveCount(1)
+  expect(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy()
+  await page.screenshot({path:'test-results/sources-390.png'})
+  await picker.getByRole('button',{name:/lunch_pos.*11:15:25–13:45:05/}).click()
+  await expect(page.locator('.summary')).toContainText('11:15:25–13:45:05 · 北京时间 · lunch_pos')
+  await expect(page.locator('.entry')).toContainText('¥13.50')
+  await expect(page.locator('.entry')).toContainText('上周未发布')
+  await expect(page.locator('.net')).toHaveCount(0)
+  await page.getByRole('button',{name:'查看今天'}).click()
+  await expect(page.locator('.as-of')).toContainText('暂无已发布时段')
+  await expect(page.locator('.entry')).toHaveCount(0)
+  await page.getByLabel('营业日').fill('2026-12-08')
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  await expect(page.locator('.entry')).toContainText('本期未发布')
+  await page.getByRole('button',{name:'最近时段'}).click()
+  await expect(page.locator('.summary')).toContainText('次日 00:00')
+  await expect(page.locator('.as-of')).toContainText('历史时段')
+  const other = await page.context().newPage()
+  await other.goto('/')
+  await other.getByRole('button',{name:'乙企业'}).click()
+  await expect(other.locator('.entry')).toContainText('¥140')
+  await other.close()
+  await page.getByRole('button',{name:'选择已发布时段'}).click()
+  await expect(page.getByRole('alert')).toContainText('权限或会话已变化')
+  await expect(page.locator('.entry')).toHaveCount(0)
+  await expect(page.getByText('lunch_pos')).toHaveCount(0)
+}
+
 test('真实补传期间旧总览导出保持原版本', async ({ page, browser }, info) => {
   test.setTimeout(90000)
   const files = info.outputPath('fixture')
@@ -415,6 +477,7 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await expect(page.locator('.legend')).toContainText('本期 ¥3,060')
   await expect(page.locator('.legend')).toContainText('上周 ¥3,760')
   await lateWindows(page,submit,last)
+  await lunchWindow(page,submit,last)
   await ops.close()
 })
 
@@ -455,6 +518,7 @@ test('补齐后两期同时纳入 B 店', async ({ page }) => {
   await page.getByLabel('密码').fill(process.env.TW_BROWSER_PASS)
   await page.getByRole('button', { name: '登录' }).click()
   await page.getByRole('button', { name: '甲企业' }).click()
+  await selectDinner(page)
   await expect(page.getByText('可比门店 2/2')).toBeVisible()
   await expect(page.locator('.legend')).toContainText('本期 ¥3,060')
   await expect(page.locator('.legend')).toContainText('上周 ¥3,760')
