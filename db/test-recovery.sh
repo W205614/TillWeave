@@ -1,0 +1,73 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export MSYS_NO_PATHCONV=1
+source_project="tillweave-recovery-$(openssl rand -hex 6)"
+target="$source_project-copy"
+TW_DB_ADMIN=$(openssl rand -hex 32)
+TW_DB_MIGRATE=$(openssl rand -hex 32)
+TW_DB_API=$(openssl rand -hex 32)
+TW_DB_WORKER=$(openssl rand -hex 32)
+TW_DEMO_PASSWORD=$(openssl rand -hex 24)
+export TW_DB_ADMIN TW_DB_MIGRATE TW_DB_API TW_DB_WORKER TW_DEMO_PASSWORD
+export COMPOSE_PROJECT_NAME=$source_project
+compose() {
+    docker compose -f compose.yml -f compose.app.yml -f db/test/app.yml "$@"
+}
+sql() {
+    compose exec -T db psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d tillweave -c "$1"
+}
+check_data() {
+    sql "select (select count(*) from tw.tenant),(select count(*) from tw.store),
+       (select count(*) from tw.member),(select count(*) from tw.store_grant),
+       (select count(*) from tw.decline),(select count(*) from tw.delivery_part),
+       (select count(*) from tw.metric_version),(select count(*) from tw.audit),
+       (select md5(string_agg(result::text,',' order by version_id)) from tw.metric_version),
+       (select md5(string_agg(password_hash,',' order by account_id)) from tw.account)"
+}
+trap 'COMPOSE_PROJECT_NAME=$source_project compose down; COMPOSE_PROJECT_NAME=$target compose down' EXIT
+compose up -d --wait db
+compose build worker
+compose run --rm -T --no-deps --entrypoint sh migrate -ec '
+    mkdir -p /tmp/old/migrations
+    cp /db/migrate.sh /tmp/old/
+    cp /db/migrations/00*.sql /db/migrations/01*.sql /db/migrations/02[01]_*.sql /tmp/old/migrations/
+    PGPASSWORD=$(cat /run/secrets/db_migrate)
+    export PGPASSWORD
+    sh /tmp/old/migrate.sh'
+sh demo/install.sh
+test "$(sql 'select max(version) from tw.migration')" = 21
+before=$(check_data)
+mkdir -p .local
+dir=".local/$source_project"
+sh ops/database.sh backup "$dir"
+export COMPOSE_PROJECT_NAME=$target
+compose up -d --wait db
+sh ops/database.sh restore "$dir"
+test "$before" = "$(check_data)"
+if sh ops/database.sh restore "$dir"; then
+    echo 'Reused target was not rejected' >&2
+    exit 1
+fi
+if compose run --rm -T --no-deps --entrypoint sh migrate -ec '
+    cp -r /db /tmp/fault
+    echo "SELECT 1/0;" >> /tmp/fault/migrations/022_inquiry_run.sql
+    PGPASSWORD=$(cat /run/secrets/db_migrate)
+    export PGPASSWORD
+    sh /tmp/fault/migrate.sh'; then
+    echo 'Injected failure did not stop migration' >&2
+    exit 1
+fi
+test "$(sql "select max(version),to_regclass('tw.inquiry_run') is null from tw.migration")" = '21|t'
+test "$before" = "$(check_data)"
+compose run --rm -T --no-deps migrate
+test "$(sql 'select max(version) from tw.migration')" = "$(ls db/migrations/*.sql | wc -l | tr -d ' ')"
+test "$before" = "$(check_data)"
+test "$(sql "set role tw_api; select count(*) from tw.metric_version")" = 0
+test "$(sql "set role tw_api; set tw.tenant_id='a0000000-0000-0000-0000-000000000001';
+    select m.result->>'net_fen' from tw.metric_version m join tw.store s using(tenant_id,store_id)
+    where code='A' and source='demo' and starts_at='2026-12-08 18:00+08'")" = 126000
+export COMPOSE_PROJECT_NAME=$source_project
+test "$(sql 'select max(version) from tw.migration')" = 21
+test "$before" = "$(check_data)"
+echo "Verified restore, rollback and upgrade. Synthetic backup $dir"

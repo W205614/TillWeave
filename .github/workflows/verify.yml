@@ -87,6 +87,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: sh db/test-app.sh
+      - run: sh db/test-recovery.sh
 
   isolation:
     runs-on: ubuntu-latest
