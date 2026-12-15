@@ -52,7 +52,7 @@ jobs:
         if: github.event_name == 'push' && steps.maven.outputs.cache-hit != 'true'
         run: |
           docker run --rm --network none --entrypoint sh \
-            -v "$PWD/api/target/maven-dependencies:/out" "$(cat api/target/test-image-id)" \
+            -v "$PWD/api/target/maven-dependencies:/out" "$(cat api/target/test-image-id-api)" \
             -ec 'cp -R /repo/. /out/'
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name == 'push' && steps.maven.outputs.cache-hit != 'true'
