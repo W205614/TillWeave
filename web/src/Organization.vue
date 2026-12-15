@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import StoreCalendar from './StoreCalendar.vue'
+import Catalog from './Catalog.vue'
 import Members from './Members.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { postJson, request, RequestError, type Store } from './api'
@@ -9,6 +10,7 @@ const props = defineProps<{company:string}>()
 const emit = defineEmits<{ expired:[] }>()
 const path = 'companies/'+props.company+'/organization/'
 const calendar = ref<Store>()
+const products = ref(false)
 const members = ref(false)
 const kind = ref<'regions'|'stores'>('regions')
 const query = ref('')
@@ -87,6 +89,7 @@ onUnmounted(() => { active = false })
   <Members v-if="members" :company="company" @expired="emit('expired')" @back="members=false; load()"/>
   <StoreCalendar v-else-if="calendar" :company="company" :store="calendar" @expired="emit('expired')"
     @back="calendar=undefined; load(kind,page)"/>
+  <Catalog v-else-if="products" :company="company" @expired="emit('expired')" @back="products=false; load(kind,page)"/>
   <div v-else class="org">
     <header>
       <h2>组织管理</h2>
@@ -118,6 +121,7 @@ onUnmounted(() => { active = false })
     <template v-else>
       <nav aria-label="组织目录">
         <button class="switch" :disabled="busy" @click="members=true">成员权限</button>
+        <button class="switch" :disabled="busy" @click="products=true">商品管理</button>
         <button class="switch" :aria-pressed="kind==='regions'" :disabled="busy" @click="load('regions',0,'')">区域</button>
         <button class="switch" :aria-pressed="kind==='stores'" :disabled="busy" @click="load('stores',0,'')">门店</button>
       </nav>

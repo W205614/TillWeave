@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { request, RequestError } from './api'
 import { stamp } from './report'
 
-const props = defineProps<{ company:string; store:string }>()
+const props = defineProps<{ company:string; store?:string }>()
 const emit = defineEmits<{ expired:[] }>()
 interface Pending { store:string; source:string; start:string; end:string; definition:number }
 const rows = ref<Pending[]>([])
@@ -16,7 +16,8 @@ async function load(index=0) {
   failed.value = false
   rows.value = []
   try {
-    const params = new URLSearchParams({store:props.store,page:String(index)})
+    const params = new URLSearchParams({page:String(index)})
+    if (props.store) params.set('store',props.store)
     const result = await request<Pending[]>('companies/'+props.company+'/organization/stale-windows?'+params)
     if (!active) return
     rows.value = result
@@ -42,6 +43,7 @@ onUnmounted(()=>{active=false})
   <p role="alert" v-else-if="failed">无法读取待重算范围，请刷新。</p>
   <p v-else-if="!rows.length">当前未查到待重算窗口</p>
   <template v-else>
+    <p v-if="!store">列出本企业全部待重算窗口，包含其他输入变更引起的过期记录。</p>
     <p>以下窗口的输入已更新，请有重算权的数据管理员在“窗口重算”处理。</p>
     <ul>
       <li v-for="(row,i) in rows.slice(0,20)" :key="i">

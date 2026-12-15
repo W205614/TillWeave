@@ -590,13 +590,25 @@ class SessionTest {
             assertEquals("[]",send(stale+"&page=1",null,null).body());
             assertEquals(400,send(stale+"&page=-1",null,null).statusCode());
             String sku = "companies/"+company+"/organization/skus/MEAL";
+            String createSku = sku+"?requestId="+UUID.randomUUID();
+            String products = "companies/"+company+"/organization/skus";
             String meal = """
                 {"effectiveAt":"2026-12-08T10:00:00+08:00","name":"套餐","category":"餐品","onSale":true}
                 """;
-            assertEquals(400,send(sku,meal.replace("套餐"," "),csrf()).statusCode());
-            assertEquals(201,send(sku,meal,csrf()).statusCode());
-            assertEquals(409,send(sku,meal.replace("套餐","改名"),csrf()).statusCode());
-            assertEquals(201,send(sku,meal.replace("10:00","19:00").replace("true","false"),csrf()).statusCode());
+            assertEquals(400,send(createSku,meal.replace("套餐"," "),csrf()).statusCode());
+            assertEquals(201,send(createSku,meal,csrf()).statusCode());
+            assertEquals(201,send(createSku,meal,csrf()).statusCode());
+            assertEquals(409,send(createSku,meal.replace("套餐","改名"),csrf()).statusCode());
+            assertEquals(409,send(sku+"?requestId="+UUID.randomUUID(),meal,csrf()).statusCode());
+            assertEquals(201,send(sku+"?requestId="+UUID.randomUUID(),
+                meal.replace("10:00","19:00").replace("true","false"),csrf()).statusCode());
+            var items = json.readTree(send(products+"?q=meal",null,null).body());
+            assertEquals(1,items.size());
+            assertEquals("MEAL",items.get(0).get("code").asString());
+            assertFalse(items.get(0).get("onSale").asBoolean());
+            assertEquals("[]",send(products+"?q=meal&page=1",null,null).body());
+            assertEquals(400,send(products+"?page=-1",null,null).statusCode());
+            assertTrue(send("companies/"+company+"/organization/stale-windows",null,null).body().contains("test-lunch"));
             var revisions = json.readTree(send(sku,null,null).body());
             assertEquals(2,revisions.size());
             assertFalse(revisions.get(0).get("onSale").asBoolean());
@@ -617,7 +629,8 @@ class SessionTest {
             assertEquals(403,send(calendar,null,null).statusCode());
             assertEquals(403,send(stale,null,null).statusCode());
             assertEquals(403,send(calendarChange,shift,csrf()).statusCode());
-            assertEquals(403,send(sku,meal,csrf()).statusCode());
+            assertEquals(403,send(products,null,null).statusCode());
+            assertEquals(403,send(createSku,meal,csrf()).statusCode());
         }
     }
 
