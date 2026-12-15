@@ -263,6 +263,7 @@ onUnmounted(() => {
                       :company="scope.company" @close="decline=undefined" @expired="emit('expired')"
                       @updated="(s,o)=>{updateStatus(decline!.alert!.id,s,o);board?.refresh()}" @refresh="decline=undefined; refresh()"/>
       <Investigation v-if="selected" :row="selected" :report="report" :company="scope.company"
+                     @handle="decline=selected; selected=undefined"
                      @close="selected = undefined" @expired="emit('expired')"/>
       <details>
         <summary>口径 v{{ report.definition }} · {{ stamp(report.refreshed) }} 刷新</summary>
