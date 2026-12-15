@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { request, RequestError } from './api'
+import { evidence } from './inventory'
 import { shanghaiTime } from './report'
 
 interface Check {
   code: string; name: string; region: string; statisticsStart: string|null
   calendarRevision: number|null; closed: boolean
   importer: boolean; recomputer: boolean; viewer: boolean
+  source: string|null; sourceVersion:number|null; evidence:keyof typeof evidence|null; missingParts:boolean
   windows: number; stale: number; posted: number; eligible: number
   baseline: number; baselineStale: number; comparable: number
   catalog: boolean; lines: boolean; mapped: boolean; lineGap: boolean; inventory: boolean
@@ -67,7 +69,7 @@ onUnmounted(() => { active = false })
     <p v-else-if="!checked">条件已修改，请查询。</p>
     <p v-else-if="!rows.length">未找到门店</p>
     <template v-else>
-      <p>检查 {{ checked }} 各来源已发布的窗口，不能据此确认全天覆盖。无上周基准不影响本期日报，缺库存不影响净销售。</p>
+      <p>检查 {{ checked }} 主来源已发布的窗口。未配置时仅清点各来源窗口，不能据此确认全天覆盖。无上周基准不影响本期日报，缺库存不影响净销售。</p>
       <article v-for="s in rows.slice(0,20)" :key="s.code">
         <header>
           <strong>{{ s.code }} · {{ s.name }}</strong>
@@ -76,7 +78,10 @@ onUnmounted(() => { active = false })
         <dl>
           <dt>全天统计</dt>
           <dd>
-            <b>管理员</b> 主来源未配置，统计起始日 {{ s.statisticsStart ?? '待核' }}
+            <b>管理员</b>
+            <template v-if="s.source">主来源 {{ s.source }} · 版本 {{ s.sourceVersion }}</template>
+            <template v-else>主来源未配置</template>
+            <div>统计起始日 {{ s.statisticsStart ?? '待核' }}</div>
             <div v-if="s.calendarRevision">{{ s.closed?'已确认停业':'已配置营业班次' }} · 修订 {{ s.calendarRevision }}</div>
             <div v-else>日历未配置，请在门店下补齐营业日历。</div>
           </dd>
@@ -85,6 +90,7 @@ onUnmounted(() => { active = false })
           <dt>首批交付<small>全天统计</small></dt>
           <dd>
             <b>数据员</b>
+            <div v-if="s.missingParts">存在缺片交付，请先补齐。</div>
             <template v-if="!s.windows">无已发布窗口{{ s.closed?'，停业无交易时无需交付':'，请核查交付回执' }}</template>
             <template v-else>
               共 {{ s.windows }} 个窗口，{{ s.posted===s.windows?'收付均已入账':'收付已入账且未过期 '+s.posted+' 个' }}
@@ -108,6 +114,7 @@ onUnmounted(() => { active = false })
           <dt>商品解释</dt>
           <dd>
             <b>管理员</b>
+            <div v-if="s.evidence">库存声明 · {{ evidence[s.evidence] }}</div>
             <template v-if="!s.catalog">无已生效商品</template>
             <template v-else-if="s.stale">重算后复核商品映射</template>
             <template v-else-if="!s.lines">已有商品目录，暂无商品行可核对</template>

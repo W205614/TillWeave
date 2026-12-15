@@ -23,7 +23,8 @@ class Readiness {
     }
 
     record Check(String code, String name, String region, LocalDate statisticsStart, Integer calendarRevision,
-                 boolean closed, boolean importer, boolean recomputer, boolean viewer, boolean catalog,
+                 boolean closed, String source, Integer sourceVersion, String evidence, boolean missingParts,
+                 boolean importer, boolean recomputer, boolean viewer, boolean catalog,
                  int windows, int stale, int posted, int eligible, int baseline, int baselineStale, int comparable,
                  boolean lines, boolean mapped, boolean lineGap, boolean inventory) {}
 
@@ -37,11 +38,22 @@ class Readiness {
         }
         // Keep all detail and monetary values in the database. Compare only the same source and exact window.
         return db.sql("""
-            with shops as materialized (
+            with current_page as (
                 select s.tenant_id,s.store_id,s.code,s.name,s.region_id,s.statistics_start
                 from tw.store s join tw.region r using(tenant_id,region_id)
                 where s.active and r.active and (strpos(lower(s.code),lower(:q))>0 or strpos(lower(s.name),lower(:q))>0)
                 order by s.code limit 21 offset :offset
+            ), shops as materialized (
+                select s.*,p.source,p.version,p.inventory
+                from current_page s left join lateral (
+                    select source,version,inventory from tw.primary_source p
+                    where p.tenant_id=s.tenant_id and p.store_id=s.store_id and effective_date<=:day
+                    order by effective_date desc limit 1
+                ) p on true
+            ), pending as (
+                select distinct s.store_id from shops s join tw.pending_deliveries x using(tenant_id,store_id)
+                where (s.source is null or x.source=s.source) and x.starts_at::timestamptz>=:start
+                  and x.starts_at::timestamptz<:finish
             ), grants as (
                 select s.store_id,g.account_id from shops s join tw.store_grant g using(tenant_id,store_id)
                 union all
@@ -60,7 +72,7 @@ class Readiness {
                        m.result#>>'{sources,line,posted}'='true' and m.result->'pending'='[]'::jsonb lines,
                        m.result#>>'{sources,inventory,posted}'='true' inventory
                 from shops s join tw.latest_metric m using(tenant_id,store_id)
-                where m.definition=:definition and (
+                where m.definition=:definition and (s.source is null or s.source=m.source) and (
                     (m.starts_at>=:start and m.starts_at<:finish)
                     or (m.starts_at>=:previous and m.starts_at<:previousEnd))
             ), coverage as (
@@ -80,7 +92,8 @@ class Readiness {
                 where p.starts_at>=:start and not p.stale and e.kind='line' group by p.store_id
             )
             select s.code,s.name,r.code || ' · ' || r.name region,s.statistics_start,d.revision calendar_revision,
-                   isempty(d.open_hours) is true closed,
+                   isempty(d.open_hours) is true closed,s.source,s.version source_version,s.inventory evidence,
+                   pending.store_id is not null missing_parts,
                    f.importer is true importer,f.recomputer is true recomputer,f.viewer is true viewer,
                    exists(select from tw.sku_version where effective_at<:finish) catalog,
                    coalesce(c.windows,0) windows,coalesce(c.stale,0) stale,coalesce(c.posted,0) posted,
@@ -90,6 +103,7 @@ class Readiness {
                    c.line_gap is true line_gap,c.inventory is true inventory
             from shops s left join tw.calendar_day d on d.tenant_id=s.tenant_id and d.store_id=s.store_id and d.business_date=:day
             join tw.region r on r.tenant_id=s.tenant_id and r.region_id=coalesce(d.region_id,s.region_id)
+            left join pending on pending.store_id=s.store_id
             left join staffing f on f.store_id=s.store_id
             left join coverage c on c.store_id=s.store_id
             left join mapping m on m.store_id=s.store_id

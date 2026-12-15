@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import StoreCalendar from './StoreCalendar.vue'
+import PrimarySources from './PrimarySources.vue'
 import Readiness from './Readiness.vue'
 import Catalog from './Catalog.vue'
 import Members from './Members.vue'
@@ -11,6 +12,7 @@ const props = defineProps<{company:string}>()
 const emit = defineEmits<{ expired:[] }>()
 const path = 'companies/'+props.company+'/organization/'
 const calendar = ref<Store>()
+const sources = ref<Store>()
 const products = ref(false)
 const readiness = ref(false)
 const members = ref(false)
@@ -91,6 +93,8 @@ onUnmounted(() => { active = false })
   <Members v-if="members" :company="company" @expired="emit('expired')" @back="members=false; load()"/>
   <StoreCalendar v-else-if="calendar" :company="company" :store="calendar" @expired="emit('expired')"
     @back="calendar=undefined; load(kind,page)"/>
+  <PrimarySources v-else-if="sources" :company="company" :store="sources" @expired="emit('expired')"
+    @back="sources=undefined; load(kind,page)"/>
   <Readiness v-else-if="readiness" :company="company" @expired="emit('expired')" @back="readiness=false; load(kind,page)"/>
   <Catalog v-else-if="products" :company="company" @expired="emit('expired')" @back="products=false; load(kind,page)"/>
   <div v-else class="org">
@@ -144,6 +148,7 @@ onUnmounted(() => { active = false })
           <button class="switch" v-if="kind==='regions'" @click="begin('store',entry)">新增门店</button>
           <button class="switch" v-else-if="!entry.statisticsStart" @click="begin('start',entry)">登记起始日</button>
           <button class="switch" v-if="kind==='stores'" @click="calendar=entry">营业日历</button>
+          <button class="switch" v-if="kind==='stores'" @click="sources=entry">主来源</button>
         </li>
       </ul>
       <nav v-if="page || entries.length>20" aria-label="组织翻页">
