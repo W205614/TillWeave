@@ -104,11 +104,16 @@ class Investigation {
         var stock = new TreeMap<Integer,String>();
         stock.put(0,"未知");
         String gap = "缺少完整库存变动，无法判断连续缺货";
-        if (a.source().equals("demo") && a.result().path("sources").path("inventory").path("posted").asBoolean(false)) {
+        if (a.result().path("sources").path("inventory").path("posted").asBoolean(false)) {
             db.sql("""
-                with inventory as (
-                    select occurred_at,units,on_sale from tw.version_event
-                    where version_id=:version and kind='inventory' and sku=:sku
+                with observations as (
+                    select e.occurred_at,e.units,e.on_sale,c.delivery_id is not null as continuous
+                    from tw.version_event e left join tw.continuous_inventory c using(tenant_id,delivery_id)
+                    where e.version_id=:version and e.kind='inventory' and e.sku=:sku
+                ), inventory as (
+                    select occurred_at,units,on_sale from observations
+                    where not exists (select from observations where not continuous)
+                      and exists (select from observations where occurred_at=:start)
                 )
                 select * from inventory
                 union
@@ -119,7 +124,8 @@ class Investigation {
                               order by occurred_at desc limit 1) i on true
                 where c.version_id=:version and s.code=:sku
                 order by 1
-                """).param("version",a.id()).param("sku",sku).query(rs -> {
+                """).param("version",a.id()).param("sku",sku)
+                    .param("start",a.start().atZone(Overview.ZONE).toOffsetDateTime()).query(rs -> {
                     int offset = Math.toIntExact(rs.getTimestamp(1).toInstant().getEpochSecond()-a.start().getEpochSecond());
                     Boolean offered = rs.getObject(3,Boolean.class);
                     String state = offered==null ? "未知" : !offered ? "下架" : rs.getLong(2)==0 ? "缺货" : "有货";

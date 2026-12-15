@@ -290,6 +290,32 @@ test('补齐后源端更正撤销告警且保留店长记录', async ({page}) =>
   expect(status).toBe(409)
 })
 
+async function ordinaryStock(page,submit,last) {
+  for (const [batch,when] of [['observation','18:30:00'],['opening','18:00:00']]) {
+    const manifest = {store:'B',source:'demo',batch,revision:1,start:'2026-12-08T18:00:00+08:00',
+      end:'2026-12-08T20:00:00+08:00',deadline:'2026-12-08T20:15:00+08:00',
+      files:[{file:'inventory-1.csv',rows:1,amount_fen:null}]}
+    await submit([
+      {name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(manifest))},
+      {name:'inventory-1.csv',mimeType:'text/csv',
+        buffer:Buffer.from(`sku,changed_at,available\nOTHER,2026-12-08T${when}+08:00,0\n`)}
+    ])
+    await expect(last).toContainText(batch+' · 修订',{timeout:12000})
+    await expect(last).toContainText('发布完成')
+    const updated = page.waitForResponse(r=>r.url().includes('/overview?'))
+    await page.locator('.controls').getByRole('button',{name:'查询'}).click()
+    await updated
+    await page.getByRole('button',{name:'B 店',exact:true}).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.locator('.stock')).toHaveText(['未知'])
+    await expect(dialog.locator('.gap')).toContainText('无法判断连续缺货')
+    await dialog.getByRole('button',{name:'库存时点'}).click()
+    await expect(dialog.locator('.records summary').first()).toContainText(when)
+    await expect(dialog.locator('.records summary').first()).toContainText('0 份')
+    await dialog.getByRole('button',{name:'返回总览'}).click()
+  }
+}
+
 test('审计员按事件编号查证且不读取业务备注', async ({page}) => {
   await page.setViewportSize({width:390,height:844})
   await enter(page,'auditor')
@@ -539,6 +565,7 @@ test('真实补传期间旧总览导出保持原版本', async ({ page, browser 
   await expect(page.getByText('可比门店 2/2')).toBeVisible()
   await expect(page.locator('.legend')).toContainText('本期 ¥3,060')
   await expect(page.locator('.legend')).toContainText('上周 ¥3,760')
+  await ordinaryStock(page,submit,last)
   await lateWindows(page,submit,last)
   await lunchWindow(page,submit,last)
   await ops.close()

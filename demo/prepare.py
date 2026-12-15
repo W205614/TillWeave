@@ -15,7 +15,7 @@ from worker.metrics import Window
 from worker.publication import calculate, publish
 
 
-def load(conn, root, tenant, stores, source=None):
+def load(conn, root, tenant, stores, source=None, *, continuous_inventory=False):
     windows = []
     for path in sorted(root.glob("*/manifest.json")):
         raw = path.read_bytes()
@@ -24,7 +24,7 @@ def load(conn, root, tenant, stores, source=None):
             data["source"] = source
             raw = json.dumps(data).encode()
         rows = {p.name: p.read_bytes() for p in path.parent.glob("*.csv")}
-        receipt = receive(conn, tenant, stores, raw, rows)
+        receipt = receive(conn, tenant, stores, raw, rows, continuous_inventory=continuous_inventory)
         post(conn, tenant, stores, receipt.delivery_id)
         windows.append(Window(data["store"], data["source"], datetime.fromisoformat(data["start"]),
                               datetime.fromisoformat(data["end"])))
@@ -37,9 +37,11 @@ if __name__ == "__main__":
         generate(root, sys.argv[1])
         first = UUID("a0000000-0000-0000-0000-000000000001")
         second = UUID("b0000000-0000-0000-0000-000000000002")
-        windows = load(conn, root / "first", first, {"A", "B", "C"})
+        # Recovery tests seed an older schema with no inventory provenance.
+        evidence, = conn.execute("SELECT to_regclass('tw.continuous_inventory') IS NOT NULL").fetchone()
+        windows = load(conn, root / "first", first, {"A", "B", "C"}, continuous_inventory=evidence)
         windows += load(conn, root / "refund", first, {"A"}, "refund")
         windows += load(conn, root / "correction", first, {"A"}, "correction")
         publish(conn, first, calculate(conn, first, windows))
-        windows = load(conn, root / "second", second, {"A"})
+        windows = load(conn, root / "second", second, {"A"}, continuous_inventory=evidence)
         publish(conn, second, calculate(conn, second, windows))
