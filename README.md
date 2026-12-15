@@ -135,6 +135,16 @@ CSV 使用带 BOM 的 UTF-8，文本字段按双引号转义。公式型文本�
 
 企业管理员选中企业后，在 `/api/companies/{company}/organization` 下向 `/regions` 或 `/regions/{region}/stores` 发送 POST 请求。提交 JSON 字段 `code` 与 `name`，编码遵循批次标识规则，名称最多 100 个字符。成功时返回 201 和 `regionId` 或 `storeId`。重复编码返回 409，区域不可用返回 404。组织创建和审计原子提交，不自动授予经营数据访问权。
 
+### 营业日历
+
+企业管理员在同一组织路径下 GET `/stores/{store}/calendar/{day}`，例如营业日 `2026-12-08`。未设置时返回修订号 0。向相同地址 POST 读取到的修订号和完整班次列表，更新成功返回 201 及新修订。修订冲突返回 409，请重新读取后核对。
+
+```json
+{"revision":0,"shifts":[{"opens":"2026-12-08T10:00:00+08:00","closes":"2026-12-08T22:00:00+08:00"}]}
+```
+
+按北京时间自然日维护，每段时间带时区偏移，精确到秒。按开始时间排列，可相邻但不能重叠。跨日班次需在涉及的每个营业日登记完整区间。修订号大于零且班次为空表示停业。更新日历后应重算受影响门店的比较窗口。
+
 ## 分配成员权限
 
 企业管理员使用 `POST /api/companies/{company}/members`。新账户发送 `login`、`password` 和 `assignment`，已有账户只发送该用户提供的 `existingAccount`（账户 UUID）和 `assignment`。成功返回 201 和 `accountId`。冲突返回 409，不能关联平台账户。

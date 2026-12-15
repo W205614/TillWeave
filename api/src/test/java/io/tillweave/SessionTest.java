@@ -276,7 +276,24 @@ class SessionTest {
             assertEquals(409, send(path, data, csrf()).statusCode());
             String stores = path + "/" + regionId + "/stores";
             assertEquals(404, send(path + "/" + UUID.randomUUID() + "/stores", data, csrf()).statusCode());
-            assertEquals(201, send(stores, data, csrf()).statusCode());
+            var created = send(stores,data,csrf());
+            assertEquals(201,created.statusCode());
+            String calendar = "companies/"+company+"/organization/stores/"
+                +json.readTree(created.body()).get("storeId").asString()+"/calendar/2026-12-08";
+            assertEquals(0,json.readTree(send(calendar,null,null).body()).get("revision").asInt());
+            String shift = """
+                {"revision":0,"shifts":[
+                  {"opens":"2026-12-08T10:00:00+08:00","closes":"2026-12-08T15:00:00+08:00"},
+                  {"opens":"2026-12-08T15:00:00+08:00","closes":"2026-12-09T01:00:00+08:00"}]}
+                """;
+            assertEquals(400,send(calendar,shift.replace("10:00","16:00"),csrf()).statusCode());
+            assertEquals(201,send(calendar,shift,csrf()).statusCode());
+            assertEquals(409,send(calendar,shift,csrf()).statusCode());
+            var actual = json.readTree(send(calendar,null,null).body());
+            assertEquals(2,actual.get("shifts").size());
+            assertEquals(1,actual.get("revision").asInt());
+            assertEquals(201,send(calendar,"{\"revision\":1,\"shifts\":[]}",csrf()).statusCode());
+            assertEquals(2,json.readTree(send(calendar,null,null).body()).get("revision").asInt());
             assertEquals(409, send(stores, data, csrf()).statusCode());
             assertEquals(0, json.readTree(send("companies/" + company + "/scope",null,null).body())
                     .get("stores").size());
@@ -287,6 +304,8 @@ class SessionTest {
                     """);
             }
             assertEquals(403, send(path, data, csrf()).statusCode());
+            assertEquals(403,send(calendar,null,null).statusCode());
+            assertEquals(403,send(calendar,shift,csrf()).statusCode());
         }
     }
 
