@@ -1,0 +1,9 @@
+services:
+  migrate:
+    command:
+      - |
+        cp -r /db /tmp/drift
+        echo '-- changed' >> /tmp/drift/migrations/001_organization.sql
+        PGPASSWORD=$$(cat /run/secrets/db_migrate)
+        export PGPASSWORD
+        exec sh /tmp/drift/migrate.sh

@@ -1,0 +1,7 @@
+services:
+  probe:
+    image: postgres@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    entrypoint: ["sh", "-ec", "echo ready"]

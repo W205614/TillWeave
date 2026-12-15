@@ -1,0 +1,48 @@
+name: tillweave-dev
+
+x-postgres: &postgres postgres@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+
+services:
+  db:
+    image: *postgres
+    environment:
+      POSTGRES_DB: tillweave
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+    secrets: [db_admin, db_migrate]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/bootstrap.sql:/docker-entrypoint-initdb.d/01-bootstrap.sql:ro
+      - ./db/init-password.sh:/docker-entrypoint-initdb.d/02-password.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "tillweave"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: *postgres
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: tillweave
+    secrets: [db_migrate]
+    volumes:
+      - ./db/migrate.sh:/db/migrate.sh:ro
+      - ./db/migrations:/db/migrations:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        PGPASSWORD=$$(cat /run/secrets/db_migrate)
+        export PGPASSWORD
+        exec sh /db/migrate.sh
+
+volumes:
+  pgdata:
+
+secrets:
+  db_admin:
+    environment: TW_DB_ADMIN
+  db_migrate:
+    environment: TW_DB_MIGRATE
