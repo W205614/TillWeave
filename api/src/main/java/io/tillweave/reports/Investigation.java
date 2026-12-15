@@ -106,12 +106,24 @@ class Investigation {
         String gap = "缺少完整库存变动，无法判断连续缺货";
         if (a.source().equals("demo") && a.result().path("sources").path("inventory").path("posted").asBoolean(false)) {
             db.sql("""
-                select occurred_at,units,on_sale from tw.version_event
-                where version_id=? and kind='inventory' and sku=? order by occurred_at
-                """).params(a.id(),sku).query(rs -> {
+                with inventory as (
+                    select occurred_at,units,on_sale from tw.version_event
+                    where version_id=:version and kind='inventory' and sku=:sku
+                )
+                select * from inventory
+                union
+                select c.effective_at,i.units,v.on_sale from tw.catalog_transition c
+                join tw.sku_version v using(tenant_id,sku_id,effective_at)
+                join tw.sku s using(tenant_id,sku_id)
+                join lateral (select units from inventory where occurred_at<=c.effective_at
+                              order by occurred_at desc limit 1) i on true
+                where c.version_id=:version and s.code=:sku
+                order by 1
+                """).param("version",a.id()).param("sku",sku).query(rs -> {
                     int offset = Math.toIntExact(rs.getTimestamp(1).toInstant().getEpochSecond()-a.start().getEpochSecond());
-                    if (rs.getBoolean(3)) stock.put(offset,rs.getLong(2)==0 ? "缺货" : "有货");
-                    else stock.put(offset,"未知");
+                    Boolean offered = rs.getObject(3,Boolean.class);
+                    String state = offered==null ? "未知" : !offered ? "下架" : rs.getLong(2)==0 ? "缺货" : "有货";
+                    if (!state.equals(stock.floorEntry(offset).getValue())) stock.put(offset,state);
                 });
             if (!stock.containsValue("未知")) gap = null;
         }

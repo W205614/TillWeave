@@ -138,7 +138,7 @@ onUnmounted(() => pending?.abort())
                   <i :style="{height:Number(s.current)*100/peak+'%'}"></i>
                   <i :style="{height:Number(s.baseline)*100/peak+'%'}"></i>
                 </span>
-                <span class="stock" :class="{out:s.state==='缺货',unknown:s.state==='未知'}">{{ s.state }}</span>
+                <span class="stock" :class="{out:s.state==='缺货',unknown:['未知','下架'].includes(s.state)}">{{ s.state }}</span>
               </button>
             </div>
             <div class="slice titles"><span>时段</span><span>库存</span><span>本期</span><span>上周</span><span>差额</span></div>

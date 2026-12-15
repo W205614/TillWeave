@@ -106,3 +106,12 @@ def link_events(conn, version, store_id, window):
            OR (f.kind IN ('refund','inventory') AND f.occurred_at >= %s AND f.occurred_at < %s)
     """, (store_id, window.source, window.start, window.end, window.start, window.end,
           version, window.start, window.end))
+    conn.execute("""
+        INSERT INTO tw.catalog_transition(tenant_id,version_id,sku_id,effective_at)
+        SELECT v.tenant_id,%s,v.sku_id,v.effective_at
+        FROM tw.sku_version v JOIN tw.sku s USING(tenant_id,sku_id)
+        WHERE v.effective_at>%s AND v.effective_at<%s AND EXISTS (
+            SELECT FROM tw.version_event e WHERE e.version_id=%s
+              AND e.kind='inventory' AND e.sku=s.code
+        )
+    """, (version,window.start,window.end,version))
