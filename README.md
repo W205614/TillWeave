@@ -119,6 +119,8 @@ API 设置 `TW_AGENT_URL` 和与服务一致的 `TW_AGENT_TOKEN_FILE`（或 `TW_
 
 对已有调查 `POST /api/companies/{company}/inquiries/{id}/answer` 提交例如 `{"question":"shortage"}`。可用 explain、shortage、before、without_refund、refund、doubt、recovery、coverage 等问题。可选的 store 必须与单店调查一致。每轮只启动一次。GET 同路径重新核验证据，POST 子路径 `/cancel` 停止后续调用，已发送的请求仍可能产生用量。缺数、未配置或失败时返回明确状态和可用的基础事实，只有 complete 表示已完成。过期后重新加载总览再调查。
 
+在门店分析的「只读调查」中选「解释这次变化」或「核对我的判断」。追问固定当前门店与时间范围。点击事实可重验权限、查看两期发布时间和版本。在总览的门店对比下方可以核对多店范围或缺片，未齐时不调用模型。提问从固定问题中选择，暂不接受自由文本。
+
 ## 窗口指标
 
 在经营总览点击“指标中心”，可按名称、来源、公式或维度查找指标，展开查看单位、时区、分母和适用条件。关闭说明后仍保留原查询。接口 `GET /api/companies/{company}/metrics` 使用和经营总览相同的成员权限及口径版本。

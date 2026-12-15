@@ -1,0 +1,226 @@
+<script setup lang="ts">
+import { computed, onUnmounted, ref, shallowRef } from 'vue'
+import { request, RequestError } from './api'
+import { stamp, type Report, type Row } from './report'
+
+type Fact = {label:string; value:string; observation:string|null}
+type Card = {
+  id:string; facts:Record<string,Fact>
+  trace:{status:string; question:string; refs:string[]; check:string|null; requests:number}
+}
+type Interval = {range:string; state:string; change:string}
+const { company, report, row, segments = [] } = defineProps<{
+  company:string; report:Report; row?:Row; segments?:Interval[]
+}>()
+const emit = defineEmits<{expired:[]}>()
+const endpoint = `companies/${company}/inquiries`
+const questions:Record<string,string> = {
+  explain:'解释这次变化', shortage:'全是缺货造成的吗？', before:'缺货前就开始掉了吗？',
+  without_refund:'把退款影响扣掉，还差多少？', refund:'退款和原支付在同一天吗？',
+  doubt:'肯定是退款造成的，对吗？', recovery:'采取措施后有变化吗？', coverage:'两期都完整吗？'
+}
+const incomplete:Record<string,string> = {
+  not_configured:'未配置模型，以下仅展示已核实指标。', cancelled:'已取消调查。', timeout:'调查超时，未完成分析。',
+  gap:'两期暂不可比，已停止归因。', provider:'模型服务异常，未完成分析。',
+  invalid_output:'回答未通过证据校验，已隐藏未核实内容。', unavailable:'调查服务暂不可用。'
+}
+const checks:Record<string,string> = {
+  stock_log:'对照库存变动和补货记录，核实可售时间。',
+  refund_records:'按退款成功时间核对原交易和退款记录。', orders:'对比两期支付笔数与客单价。',
+  observe:'待下一个完整营业时段发布后再核对变化。', none:'按下方证据核对两期明细。'
+}
+const card = shallowRef<Card>()
+const selected = ref('')
+const choices = ref(false)
+const busy = ref(false)
+const error = ref('')
+const pending = ref('')
+const controller = new AbortController()
+const { signal } = controller
+const locations = row ? [row] : report.rows
+const scopeTitle = row ? row.store.name : '当前筛选'
+const gap = locations.some(r => r.difference === null)
+const complete = computed(() => card.value?.trace.status === 'complete')
+const facts = computed(() => card.value?.facts ?? {})
+const shortage = computed(() => {
+  if (!facts.value['transactions.0.segment_1']) return
+  const index = segments.findIndex(s => s.state==='缺货')
+  if (index<1) return
+  const before = segments.slice(0,index).find(s => s.state==='有货' && Number(s.change)<0)
+  if (!before) return
+  return {before, during:segments[index]}
+})
+const comparison = computed(() => {
+  if (card.value?.trace.question === 'without_refund') {
+    return '扣除退款影响后，支付变化为 '+facts.value['compare.0.paid'].value+' 元。'
+  }
+  const paid = Number(facts.value['compare.0.paid']?.value)
+  const refund = Number(facts.value['compare.0.refund']?.value)
+  if (card.value?.trace.question === 'recovery') return '措施前后仅作观察，不能据此认定措施收益。'
+  if (paid === 0 && refund === 0) return '两期支付和退款金额均未变化。'
+  if (Math.abs(refund) > Math.abs(paid)) return '退款变化较大。退款按成功时点计入，可能对应其他日期的支付。'
+  return '商品贡献已包含在支付差额内，不能再加到净销售变化中。'
+})
+const links = computed(() => {
+  const chosen = card.value?.trace.refs ?? []
+  return Object.keys(facts.value).filter(k => chosen.includes(k) ||
+    ['compare.0.net','compare.0.paid','compare.0.refund','coverage.0.eligible'].includes(k) ||
+    /^coverage\.0\.gap_|^transactions\.0\.(segment_|stock_gap|refund_day_)|^review\.0\./.test(k))
+})
+
+function display(key:string) {
+  const part = key.match(/^transactions\.0\.segment_(\d+)$/)
+  const interval = part && segments[Number(part[1])-1]
+  const value = facts.value[key].value
+  return interval ? interval.range+' · '+value.slice(value.indexOf('，')+1) : value
+}
+
+async function submit<T>(path:string, body:object) {
+  const {token} = await request<{token:string}>('csrf',{signal})
+  return request<T>(path,{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},
+    body:JSON.stringify(body)})
+}
+function failed(e:unknown) {
+  if (signal.aborted) return
+  card.value = undefined
+  if (e instanceof RequestError) {
+    if ([401,403].includes(e.status)) return emit('expired')
+    if ([404,409].includes(e.status)) {
+      error.value = '范围或证据已失效，请刷新总览后重新调查。'
+      return
+    }
+  }
+  error.value = '调查暂不可用，请重试。'
+}
+async function ask(question:string) {
+  if (busy.value) return
+  busy.value = true
+  error.value = selected.value = ''
+  choices.value = false
+  try {
+    const {id} = await submit<{id:string}>(endpoint,{trace:report.trace,store:row?.store.id,previous:card.value?.id})
+    pending.value = id
+    card.value = await submit<Card>(`${endpoint}/${id}/answer`,{question,store:row?.store.id})
+  } catch (e) {
+    failed(e)
+  } finally {
+    pending.value = ''
+    busy.value = false
+  }
+}
+async function cancel() {
+  try {
+    await submit(`${endpoint}/${pending.value}/answer/cancel`,{})
+  } catch (e) {
+    failed(e)
+  }
+}
+async function verify(key:string) {
+  if (!card.value || busy.value) return
+  if (selected.value === key) {
+    selected.value = ''
+    return
+  }
+  const id = card.value.id
+  const [tool,position] = key.split('.')
+  selected.value = ''
+  busy.value = true
+  try {
+    const path = endpoint+'/'+id
+    const checked = await request<Card>(path+'/answer',{signal})
+    const evidence = await request<{facts:(Fact & {key:string})[]}>(path+'/evidence/'+tool+'?position='+position,{signal})
+    const fact = evidence.facts.find(f => f.key === key.split('.')[2])
+    if (!fact || fact.observation !== checked.facts[key].observation || fact.value !== checked.facts[key].value) {
+      throw new RequestError(409)
+    }
+    card.value = checked
+    selected.value = key
+  } catch (e) {
+    failed(e)
+  } finally {
+    busy.value = false
+  }
+}
+onUnmounted(() => controller.abort())
+</script>
+
+<template>
+  <article class="inquiry" :aria-label="scopeTitle+'调查'">
+    <div class="ask">
+      <strong>{{ scopeTitle }} · 只读调查</strong>
+      <button class="first" :disabled="busy" @click="ask(gap?'coverage':'explain')">
+        {{ gap ? '核对数据缺口' : '解释这次变化' }}
+      </button>
+      <button v-if="row && !gap" :aria-expanded="choices" :disabled="busy" @click="choices=!choices">
+        {{ card ? '继续追问' : '核对我的判断' }}
+      </button>
+      <button v-if="pending" @click="cancel">取消调查</button>
+    </div>
+    <div v-if="choices" class="options">
+      <button v-for="key in ['shortage','before','without_refund','refund','doubt','recovery']"
+              :key="key" @click="ask(key)">{{ questions[key] }}</button>
+    </div>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="busy" aria-live="polite">{{ pending ? '正在调查，最长等待 30 秒…' : '正在核对范围和版本…' }}</p>
+    <div v-else-if="card" class="answer" aria-live="polite">
+      <strong>{{ questions[card.trace.question] }}</strong>
+      <p v-if="!complete" class="notice">{{ incomplete[card.trace.status] ?? '本轮未完成分析。' }}</p>
+      <template v-else>
+        <p v-if="shortage">
+          <b>缺货前销量已下降。</b>{{ shortage.before.range }} 有货时已比上周少卖
+          {{ shortage.before.change.slice(1) }} 份，{{ shortage.during.range }} 缺货期间销量变化
+          {{ shortage.during.change }} 份。缺货无法解释全部差异。
+        </p>
+        <p v-else-if="facts['transactions.0.stock_gap']">{{ facts['transactions.0.stock_gap'].value }}，无法据此确认缺货影响。</p>
+        <p v-else-if="facts['transactions.0.segment_1']">仅凭库存和销量不能确定原因，请对照各时段的变化。</p>
+        <p>{{ comparison }}</p>
+        <p>下一步 · {{ checks[card.trace.check ?? 'none'] }}</p>
+      </template>
+      <small>点击事实重新核对权限和版本 · {{ report.day }} 对比 {{ report.baselineDay }}</small>
+      <div v-for="key in links" :key="key">
+        <button class="citation" :aria-expanded="selected===key" @click="verify(key)">
+          <span>{{ facts[key].label }}</span>
+          <b>{{ display(key) }}</b>
+        </button>
+        <div v-if="selected === key" class="proof">
+          已核验 · {{ report.source }} · 口径 v{{ report.definition }} · 北京时间
+          {{ report.start.slice(0,5) }}–{{ report.end.slice(0,5) }}
+          <div v-for="item in locations" :key="item.store.id">
+            <b>{{ item.store.name }}</b>
+            <div>本期 {{ item.current ? stamp(item.current.published)+' · '+item.current.version : '未发布' }}</div>
+            <div>上周 {{ item.baseline ? stamp(item.baseline.published)+' · '+item.baseline.version : '未发布' }}</div>
+          </div>
+          <div v-if="facts[key].observation">观察版本 {{ facts[key].observation }}</div>
+        </div>
+      </div>
+      <small>调查编号 {{ card.id }} · 模型请求 {{ card.trace.requests }} 次</small>
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.inquiry { background:white; border:1px solid #d6d6fa; border-radius:12px; padding:14px 18px; margin-bottom:16px;
+  overflow-wrap:anywhere; font-size:14px }
+.ask,.options { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.ask strong { margin-right:auto; font-size:16px }
+button { color:#413ebc; background:#efeffd; padding:10px 14px; min-height:44px }
+.first { background:#514ee3; color:white }
+.options { margin-top:12px }
+.options button { text-align:left; color:#3734a7; background:#f4f5ff; font-weight:400 }
+.answer { border-top:1px solid #e4e7f1; margin-top:14px; padding-top:12px }
+p { margin:10px 0; color:#333952 }
+.notice { color:#934705 }
+.citation { display:flex; justify-content:space-between; gap:12px; width:100%; text-align:left; border-radius:0;
+  border-bottom:1px solid #edf0f6; padding:12px 0; font-weight:400; background:white }
+.citation span { text-decoration:underline; min-width:30% }
+.citation b { text-align:right; color:#191d31 }
+.proof { padding:12px; background:#f4f5ff; font-size:13px; line-height:1.8 }
+small { display:block; margin-top:10px }
+@media(max-width:600px) {
+  .inquiry { padding:12px }
+  .ask strong { width:100% }
+  .ask button { flex:1; padding:8px }
+  .citation { flex-direction:column; gap:4px }
+  .citation b { text-align:left }
+}
+</style>

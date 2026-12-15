@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { request, RequestError } from './api'
+import InquiryCard from './InquiryCard.vue'
 import { money, stamp, type Row, type Report } from './report'
 
 type Sales = { paid: string; orders: number; units: string }
@@ -113,6 +114,11 @@ onUnmounted(() => pending?.abort())
           <div>支付变化<strong>{{ money(result.paidChange) }}</strong></div>
           <div>退款变化<strong>{{ money(result.refundChange) }}</strong></div>
         </div>
+        <InquiryCard v-if="!result.stale && !entries?.stale" :company="company" :report="report" :row="row"
+                     :segments="result.products[0]?.sku===result.selected ? result.segments.map(s=>({
+                       range:time(s.start)+'–'+time(s.end),state:s.state,change:s.change
+                     })) : []"
+                     @expired="emit('expired')"/>
         <article class="panel">
           <h3>商品实付贡献</h3>
           <small>仅拆分支付，退款未分配到商品。待核金额本期 {{ money(result.pending) }}，上周 {{ money(result.baselinePending) }}。</small>

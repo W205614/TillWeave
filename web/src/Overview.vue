@@ -4,6 +4,7 @@ import { request, RequestError, type Scope } from './api'
 import FollowUp from './FollowUp.vue'
 import DeclineHistory from './DeclineHistory.vue'
 import { conclusions, progress, money, stamp, status, type Report, type Row } from './report'
+import InquiryCard from './InquiryCard.vue'
 import Investigation from './Investigation.vue'
 import MetricGuide from './MetricGuide.vue'
 import Trend from './Trend.vue'
@@ -187,6 +188,8 @@ onUnmounted(() => {
         </div>
         <p v-if="!report.rows.length">当前没有可访问的门店</p>
       </article>
+      <InquiryCard v-if="report.rows.length>1 || report.rows[0]?.difference===null"
+                   :key="report.trace" :company="scope.company" :report="report" @expired="emit('expired')"/>
       <DeclineHistory v-if="decline?.alert" :alert="decline.alert" :row="decline" :report="report"
                       :company="scope.company" @close="decline=undefined" @expired="emit('expired')"
                       @updated="updateStatus" @refresh="decline=undefined; refresh()"/>
