@@ -51,6 +51,48 @@ class SessionTest {
     }
 
     @Test
+    void organization() throws Exception {
+        assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
+        String company = "a0000000-0000-0000-0000-000000000001";
+        try (var db = DriverManager.getConnection(System.getenv("TW_JDBC_URL"), "tw_migrate", "");
+             var seed = db.prepareStatement("""
+                 with added as (
+                     insert into tw.account(login,password_hash) values ('orgadmin',?) returning account_id
+                 )
+                 insert into tw.member(tenant_id,account_id,role)
+                 select 'a0000000-0000-0000-0000-000000000001',account_id,'ADMIN' from added
+                 """)) {
+            seed.setString(1,encoder.encode(password));
+            seed.executeUpdate();
+            assertEquals(204, send("login","username=orgadmin&password=" + password,csrf()).statusCode());
+            assertEquals(200, send("session/companies/" + company,"",csrf()).statusCode());
+            String path = "companies/" + company + "/organization/regions";
+            String data = """
+                {"name":"North","code":"N"}
+                """;
+            assertEquals(400, send(path, data.replace("North"," "), csrf()).statusCode());
+            var region = send(path, data, csrf());
+            assertEquals(201, region.statusCode());
+            var json = new JsonMapper();
+            var regionId = json.readTree(region.body()).get("regionId").asString();
+            assertEquals(409, send(path, data, csrf()).statusCode());
+            String stores = path + "/" + regionId + "/stores";
+            assertEquals(404, send(path + "/" + UUID.randomUUID() + "/stores", data, csrf()).statusCode());
+            assertEquals(201, send(stores, data, csrf()).statusCode());
+            assertEquals(409, send(stores, data, csrf()).statusCode());
+            assertEquals(0, json.readTree(send("companies/" + company + "/scope",null,null).body())
+                    .get("stores").size());
+            try (var revoke = db.createStatement()) {
+                revoke.executeUpdate("""
+                    update tw.member set role='ANALYST' where account_id=(
+                        select account_id from tw.account where login='orgadmin')
+                    """);
+            }
+            assertEquals(403, send(path, data, csrf()).statusCode());
+        }
+    }
+
+    @Test
     void membershipAndSwitch() throws Exception {
         assertEquals("isolated", System.getenv("TW_TEST_CLUSTER"));
         String first = "a0000000-0000-0000-0000-000000000001";

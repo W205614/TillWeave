@@ -53,4 +53,9 @@ public class TenantAccess {
             """).params(actor.id(), actor.id())
             .query((rs,i) -> new Store(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3))).list();
     }
+
+    void audit(UUID actor, String action, UUID target) {
+        db.sql("insert into tw.audit(tenant_id,actor_id,action,target) values(tw.current_tenant(),?,?,?)")
+            .params(actor,action,target).update();
+    }
 }
