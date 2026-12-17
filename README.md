@@ -35,7 +35,7 @@ TillWeave 是面向多门店企业的经营分析应用。总部运营可以比�
 
 ## 启动完整应用
 
-可使用 [GitHub Packages](https://github.com/W205614?tab=packages&repo_name=TillWeave) 的 Linux/amd64 镜像或从源码构建。两种方式都需要 Docker 的 Linux 容器、Docker Compose v2.30+ 和 POSIX shell。Windows 可使用 Docker Desktop 和 Git Bash。完整栈不要求宿主安装 Java、Node.js 或 Python，默认不调用外部模型。
+可使用 [GitHub Packages](https://github.com/WangJinyangX?tab=packages&repo_name=TillWeave) 的 Linux/amd64 镜像或从源码构建。两种方式都需要 Docker 的 Linux 容器、Docker Compose v2.30+ 和 POSIX shell。Windows 可使用 Docker Desktop 和 Git Bash。完整栈不要求宿主安装 Java、Node.js 或 Python，默认不调用外部模型。
 
 | 目的 | 入口 |
 | --- | --- |
@@ -56,17 +56,23 @@ TillWeave 是面向多门店企业的经营分析应用。总部运营可以比�
 
 ### 使用预构建镜像
 
-从[发布页](https://github.com/W205614/TillWeave/releases/latest)获取同一版本的源码、`compose.release.yml` 和 `SHA256SUMS`，将后两个文件放到解压后的源码根目录。配置好上面的四个口令后执行以下命令。保留 `TW_IMAGE_FILE`，以便演示安装也使用同版 Worker。
+从[发布页](https://github.com/WangJinyangX/TillWeave/releases/latest)获取同一版本的源码、`compose.release.yml` 和 `SHA256SUMS`，将后两个文件放到解压后的源码根目录。配置好上面的四个口令后执行以下命令。v1.0.0 附件使用迁移前的仓库地址，先校验原件，再生成只更新仓库前缀的本地副本，保留全部镜像摘要。保留 `TW_IMAGE_FILE`，以便演示安装也使用同版 Worker。
 
 ```sh
-grep '  compose.release.yml$' SHA256SUMS | sha256sum -c -
-export COMPOSE_PROJECT_NAME=tillweave-app-dev TW_IMAGE_FILE=compose.release.yml
+grep '  compose\.release\.yml$' SHA256SUMS | sha256sum -c - &&
+  sed 's|ghcr\.io/w205614/|ghcr.io/wangjinyangx/|g' compose.release.yml > compose.local.yml
+export COMPOSE_PROJECT_NAME=tillweave-app-dev TW_IMAGE_FILE=compose.local.yml
 docker compose -f compose.yml -f compose.app.yml -f "$TW_IMAGE_FILE" pull
 docker compose -f compose.yml -f compose.app.yml -f "$TW_IMAGE_FILE" up -d --no-build --wait
 docker compose -f compose.yml -f compose.app.yml -f "$TW_IMAGE_FILE" ps -a
 ```
 
-可选调查服务需要另行配置模型密钥，见[只读调查](#可选的只读调查)。启用时在上述命令的子命令前追加 `-f compose.agent.yml -f compose.agent.release.yml`，最后一个文件取自同一发布页。
+可选调查服务需要另行配置模型密钥，见[只读调查](#可选的只读调查)。下载同一发布页的 `compose.agent.release.yml`，同样校验后生成本地副本。启用时在上述命令的子命令前追加 `-f compose.agent.yml -f compose.agent.local.yml`。
+
+```sh
+grep '  compose\.agent\.release\.yml$' SHA256SUMS | sha256sum -c - &&
+  sed 's|ghcr\.io/w205614/|ghcr.io/wangjinyangx/|g' compose.agent.release.yml > compose.agent.local.yml
+```
 
 ### 从源码构建
 
