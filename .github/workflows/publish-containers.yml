@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'W205614/TillWeave' && github.ref == 'refs/heads/main'
+    if: github.repository == 'WangJinyangX/TillWeave' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
